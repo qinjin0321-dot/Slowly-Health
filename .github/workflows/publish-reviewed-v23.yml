@@ -1,0 +1,53 @@
+name: Publish reviewed V2.3 source
+on:
+  push:
+    branches: [main]
+    paths: ['Slowly-Health-V2.3-publish.zip']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: publish-reviewed-v23
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify and extract reviewed source only
+        run: |
+          python - <<'PY'
+          import hashlib, pathlib, zipfile
+          p = pathlib.Path("Slowly-Health-V2.3-publish.zip")
+          assert hashlib.sha256(p.read_bytes()).hexdigest() == "c6a39a34437da4bb8aacde361641a8e98260ffa17d17a1fd11307b1f4116cac5", "Unexpected archive"
+          paths = ["README.md","CHANGELOG.md","Start.bat","Rollback.bat","launcher.py","app/index.html","tests/test_http.py","tests/test_launcher.py","publish.ps1","Publish.bat",".gitignore"]
+          with zipfile.ZipFile(p) as z:
+              for name in paths:
+                  dest = pathlib.Path(name)
+                  dest.parent.mkdir(parents=True,exist_ok=True)
+                  dest.write_bytes(z.read("Slowly-Health-V2.3/"+name))
+          PY
+      - name: Test reviewed source
+        run: |
+          python -m unittest discover -s tests -v
+          python -c 'import launcher; assert launcher.html_version(launcher.BASE.read_bytes()) == "2.3.0"'
+      - name: Commit reviewed source
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- README.md CHANGELOG.md Start.bat Rollback.bat launcher.py app/index.html tests/test_http.py tests/test_launcher.py publish.ps1 Publish.bat .gitignore
+          git diff --cached --quiet || git commit -m "Import tested V2.3.0 source"
+          git push origin HEAD:main
+      - name: Publish v2.3.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/index.html slowly-health.html
+          if gh release view v2.3.0 >/dev/null 2>&1; then
+            echo "Release already exists; not replacing it."
+          else
+            gh release create v2.3.0 slowly-health.html --target "$(git rev-parse HEAD)" --title "慢一点 V2.3.0" --notes "Local health records, floating timer, GitHub update and rollback. Tested source."
+          fi
