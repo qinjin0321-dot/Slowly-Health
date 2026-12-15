@@ -1,4 +1,4 @@
-name: Publish reviewed V2.3 source
+name: Import V2.3 source and validate real updates
 on:
   push:
     branches: [main]
@@ -7,47 +7,69 @@ on:
 permissions:
   contents: write
 concurrency:
-  group: publish-reviewed-v23
+  group: slowly-health-release
   cancel-in-progress: false
 jobs:
   publish:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Verify and extract reviewed source only
+      - name: Import reviewed source and run tests
         run: |
-          python - <<'PY'
-          import hashlib, pathlib, zipfile
-          p = pathlib.Path("Slowly-Health-V2.3-publish.zip")
-          assert hashlib.sha256(p.read_bytes()).hexdigest() == "c6a39a34437da4bb8aacde361641a8e98260ffa17d17a1fd11307b1f4116cac5", "Unexpected archive"
-          paths = ["README.md","CHANGELOG.md","Start.bat","Rollback.bat","launcher.py","app/index.html","tests/test_http.py","tests/test_launcher.py","publish.ps1","Publish.bat",".gitignore"]
-          with zipfile.ZipFile(p) as z:
-              for name in paths:
-                  dest = pathlib.Path(name)
-                  dest.parent.mkdir(parents=True,exist_ok=True)
-                  dest.write_bytes(z.read("Slowly-Health-V2.3/"+name))
-          PY
-      - name: Test reviewed source
-        run: |
+          python tools/bootstrap_v23.py baseline
           python -m unittest discover -s tests -v
-          python -c 'import launcher; assert launcher.html_version(launcher.BASE.read_bytes()) == "2.3.0"'
-      - name: Commit reviewed source
-        run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -- README.md CHANGELOG.md Start.bat Rollback.bat launcher.py app/index.html tests/test_http.py tests/test_launcher.py publish.ps1 Publish.bat .gitignore
-          git diff --cached --quiet || git commit -m "Import tested V2.3.0 source"
-          git push origin HEAD:main
-      - name: Publish v2.3.0
+          if ! git diff --cached --quiet; then
+            git commit -m "Import tested V2.3.0 source"
+            git push origin HEAD:main
+          fi
+      - name: Publish initial version v2.3.0
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp app/index.html slowly-health.html
           if gh release view v2.3.0 >/dev/null 2>&1; then
-            echo "Release already exists; not replacing it."
+            echo "Baseline release exists; not replacing it."
           else
-            gh release create v2.3.0 slowly-health.html --target "$(git rev-parse HEAD)" --title "慢一点 V2.3.0" --notes "Local health records, floating timer, GitHub update and rollback. Tested source."
+            python -c 'import launcher; assert launcher.html_version(launcher.BASE.read_bytes()) == "2.3.0"'
+            cp app/index.html "$RUNNER_TEMP/slowly-health.html"
+            gh release create v2.3.0 "$RUNNER_TEMP/slowly-health.html" --target "$(git rev-parse HEAD)" --title "慢一点 V2.3.0" --notes "首次试用版：本地存储、悬浮计时、正式更新渠道。Windows 与 NC 仍需人工验收。" --latest=false
           fi
+      - name: Prepare and test maintenance update v2.3.1
+        run: |
+          python tools/bootstrap_v23.py patch
+          python -m unittest discover -s tests -v
+          python -c 'import launcher; assert launcher.html_version(launcher.BASE.read_bytes()) == "2.3.1"'
+          python - <<'PY'
+          import pathlib,re
+          html=pathlib.Path('app/index.html').read_text('utf-8')
+          pathlib.Path('/tmp/slowly-ui.js').write_text(re.search(r'<script>(.*?)</script>',html,re.S).group(1),'utf-8')
+          PY
+          node --check /tmp/slowly-ui.js
+          git add -- README.md CHANGELOG.md app/index.html tests/test_launcher.py
+          if ! git diff --cached --quiet; then
+            git commit -m "Release v2.3.1: clear stale update indicator and generalize tests"
+            git push origin HEAD:main
+          fi
+      - name: Publish maintenance version v2.3.1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view v2.3.1 >/dev/null 2>&1; then
+            echo "Maintenance release exists; not replacing it."
+          else
+            cp app/index.html "$RUNNER_TEMP/slowly-health.html"
+            gh release create v2.3.1 "$RUNNER_TEMP/slowly-health.html" --target "$(git rev-parse HEAD)" --title "慢一点 V2.3.1" --notes "修复软件更新提示残留问题；自动化测试通过后发布，真实升级验收见 Actions。保持原有数据合同。" --latest
+          fi
+      - name: Verify live GitHub upgrade and rollback with synthetic data
+        run: |
+          python tools/bootstrap_v23.py verify | tee "$RUNNER_TEMP/slowly-validation.txt"
+          cat "$RUNNER_TEMP/slowly-validation.txt" >> "$GITHUB_STEP_SUMMARY"
