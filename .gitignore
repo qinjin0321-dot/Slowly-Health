@@ -1,0 +1,11 @@
+/data/
+/backup/
+/runtime/
+/config.local.json
+__pycache__/
+*.pyc
+*.tmp
+*.zip
+.env
+*.db
+*.sqlite*
