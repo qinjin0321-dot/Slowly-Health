@@ -14,6 +14,7 @@ const { values } = parseArgs({ options: {
   out: { type: 'string' },
   screenshots: { type: 'string' },
   'official-update': { type: 'boolean' },
+  'stage-switch': { type: 'boolean' },
 } });
 
 if (process.platform !== 'win32' || typeof WebSocket !== 'function') {
@@ -293,6 +294,23 @@ try {
   assert(Math.abs(left.seconds - right.seconds) <= 2, 'Both windows display the same countdown');
   record('Expand, start and open workbench synchronized with the float', { float: left.text, workbench: right.text });
   await screenshot(workbench, '03-workbench.png');
+
+  if (values['stage-switch']) {
+    await first.client.click('[data-action=switch]');
+    const parked = await until('manual switch confirms the preserved work countdown', () => first.client.evaluate(`(() => {
+      const status = document.querySelector('#status').textContent;
+      if (document.querySelector('#clock').textContent.trim() !== '05:00') return false;
+      return status.match(/工作剩余 ([0-9]{2}:[0-9]{2})/)?.[1];
+    })()`));
+    await until('workbench shows the switch confirmation', () => workbench.evaluate(`document.querySelector('#timerStatus').textContent.includes('工作剩余')`));
+    await screenshot(first.client, '05-stage-switch-feedback.png');
+    await workbench.click('#switch');
+    await until('restoring work preserves the exact elapsed countdown', async () => (await clock(first.client)).text === parked);
+    assert.equal(await workbench.evaluate(`document.querySelector('#start').textContent.trim()`), '继续');
+    await first.client.click('[data-action=toggle]');
+    await until('the restored work countdown continues', () => workbench.evaluate(`document.querySelector('#start').textContent.trim() === '暂停'`));
+    record('Switch between windows retains in-progress work and displays a clear status', { resumed: parked });
+  }
 
   if (values['official-update']) {
     await workbench.click('#updateOpen');

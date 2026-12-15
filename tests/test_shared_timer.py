@@ -51,6 +51,70 @@ class SharedTimerTests(unittest.TestCase):
         self.assertFalse(reopened['running'])
         self.assertEqual(reopened['seq'], paused['seq'])
 
+    def test_manual_switch_preserves_both_countdowns_after_reopening(self):
+        state = self.state()
+        work = state.timer_command('start')
+        self.advance(17.25)
+        rest = state.timer_command('switch', work['seq'])
+        self.assertEqual(rest['remaining'], 300)
+        self.assertFalse(rest['running'])
+        self.assertIn('工作剩余 29:43', rest['status'])
+        self.assertEqual(state.timer_command('switch', work['seq']), rest)
+        state.timer_command('start', rest['seq'])
+        self.advance(24)
+
+        work_again = state.timer_command('switch')
+        self.assertEqual(work_again['remaining'], 1782.75)
+        self.assertEqual(work_again['button'], '继续')
+        self.assertFalse(work_again['running'])
+        reopened = self.state()
+        self.assertEqual(reopened.timer_snapshot(), work_again)
+        rest_again = reopened.timer_command('switch')
+        self.assertEqual(rest_again['remaining'], 276)
+        self.assertFalse(rest_again['running'])
+        self.assertEqual(rest_again['breaks'], 0)
+
+    def test_rest_completion_restores_parked_work_without_starting_it(self):
+        state = self.state()
+        state.timer_command('start')
+        self.advance(90)
+        self.start_rest(state)
+        self.advance(300)
+
+        completed = state.timer_snapshot()
+        self.assertEqual(completed['phase'], 'work')
+        self.assertEqual(completed['remaining'], 1710)
+        self.assertFalse(completed['running'])
+        self.assertEqual(completed['breaks'], 1)
+        self.assertEqual(self.state().timer_snapshot(), completed)
+
+    def test_reset_and_skip_leave_the_other_phase_available(self):
+        state = self.state()
+        state.timer_command('start')
+        self.advance(12)
+        self.start_rest(state)
+        self.advance(15)
+        self.assertEqual(state.timer_command('reset')['remaining'], 300)
+        state.timer_command('start')
+        self.advance(5)
+
+        skipped = state.timer_command('skip')
+        self.assertEqual(skipped['remaining'], 1788)
+        self.assertEqual(skipped['breaks'], 0)
+        self.assertEqual(state.timer_command('switch')['remaining'], 300)
+
+    def test_changing_inactive_phase_duration_replaces_its_parked_countdown(self):
+        state = self.state()
+        state.timer_command('start')
+        self.advance(12)
+        self.start_rest(state)
+        self.advance(15)
+        state.save({'revision': 0, 'data': {'days': {}, 'habits': [], 'settings': {'work': 40}}})
+
+        self.assertEqual(state.timer_snapshot()['remaining'], 285)
+        self.assertTrue(state.timer_snapshot()['running'])
+        self.assertEqual(state.timer_command('switch')['remaining'], 2400)
+
     def test_complete_rest_commits_once_even_after_failure_or_reopen(self):
         state = self.state()
         started = self.start_rest(state)

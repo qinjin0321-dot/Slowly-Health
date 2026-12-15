@@ -10,6 +10,7 @@ import time
 
 DEFAULT_MINUTES = {'work': 30, 'rest': 5}
 MAX_MINUTES = {'work': 180, 'rest': 60}
+PHASE_LABELS = {'work': '工作', 'rest': '休息'}
 LATE_LIMIT_MS = 60_000
 ACTIONS = {'start', 'pause', 'toggle', 'reset', 'switch', 'skip'}
 
@@ -39,6 +40,15 @@ def credit_rest(data, day):
     return data
 
 
+def other_phase(phase):
+    return 'rest' if phase == 'work' else 'work'
+
+
+def clock_text(remaining):
+    seconds = math.ceil(remaining)
+    return f'{seconds // 60:02}:{seconds % 60:02}'
+
+
 class TimerService:
     def __init__(self, state, *, wall=time.time, monotonic=time.monotonic, interval=0.25):
         self.state = state
@@ -65,7 +75,7 @@ class TimerService:
         if raw is None:
             return {
                 'phase': 'work', 'remaining': minutes(self.state.record['data'], 'work') * 60,
-                'deadline': None, 'seq': 0, 'message': '', 'event': None,
+                'deadline': None, 'seq': 0, 'message': '', 'event': None, 'parkedRemaining': None,
             }
         if not isinstance(raw, dict):
             raise ValueError('已有计时记录格式不正确')
@@ -84,11 +94,15 @@ class TimerService:
         ):
             raise ValueError('已有计时记录格式不正确')
         event = raw.get('event')
+        parked = raw.get('parkedRemaining')
+        if type(parked) not in (int, float) or not 0 < parked <= MAX_MINUTES[other_phase(phase)] * 60:
+            parked = None
         return {
             'phase': phase, 'remaining': remaining,
             'deadline': round(deadline) if deadline is not None else None,
             'seq': seq, 'message': str(raw.get('message', ''))[:200],
             'event': event if isinstance(event, dict) else None,
+            'parkedRemaining': parked,
         }
 
     def _set(self, timer, *, credit=None):
@@ -116,6 +130,12 @@ class TimerService:
             'event': {'id': seq, 'kind': event, 'message': message} if event else timer['event'],
         }
 
+    def _change_phase(self, timer, *, park=None, message='', event=None):
+        return {
+            **self._idle(timer, other_phase(timer['phase']), timer['parkedRemaining'], message=message, event=event),
+            'parkedRemaining': park,
+        }
+
     def _restore(self):
         if self.restored:
             return
@@ -141,11 +161,12 @@ class TimerService:
             return next_timer
 
         if timer['phase'] == 'work':
-            next_timer = self._idle(timer, 'rest', message='工作时间到，请开始护眼休息。', event='work_complete')
+            message = '工作时间到，请继续护眼休息。' if timer['parkedRemaining'] is not None else '工作时间到，请开始护眼休息。'
+            next_timer = self._change_phase(timer, message=message, event='work_complete')
             self._set(next_timer)
         else:
             day = datetime.fromtimestamp(deadline / 1000).date().isoformat()
-            next_timer = self._idle(timer, 'work', message='休息完成，已记录一次。', event='rest_complete')
+            next_timer = self._change_phase(timer, message='休息完成，已记录一次。', event='rest_complete')
             self._set(next_timer, credit=day)
         return next_timer
 
@@ -155,7 +176,6 @@ class TimerService:
         duration = minutes(data, phase) * 60
         remaining = self._remaining(timer, now)
         running = timer['deadline'] is not None
-        seconds = math.ceil(remaining)
         day = datetime.fromtimestamp(now / 1000).date().isoformat()
         if running:
             button = '暂停'
@@ -167,7 +187,7 @@ class TimerService:
             'phase': phase, 'running': running, 'remaining': remaining, 'deadline': timer['deadline'],
             'seq': timer['seq'], 'event': timer['event'], 'status': timer['message'],
             'revision': self.state.record['revision'], 'sound': bool(data.get('settings', {}).get('sound')),
-            'clock': f'{seconds // 60:02}:{seconds % 60:02}', 'button': button,
+            'clock': clock_text(remaining), 'button': button,
             'progress': max(0, min(100, 100 * (1 - remaining / duration))),
             'next': f"下一阶段：护眼休息 {minutes(data, 'rest')} 分钟" if phase == 'work' else '自然眨眼 · 远眺 · 走动',
             'breaks': data.get('days', {}).get(day, {}).get('breaks', 0),
@@ -201,11 +221,19 @@ class TimerService:
                 }
             elif action == 'pause' and running:
                 next_timer = self._idle(timer, timer['phase'], self._remaining(timer, now))
-            elif action in ('switch', 'skip'):
-                phase = 'rest' if timer['phase'] == 'work' else 'work'
-                next_timer = self._idle(timer, phase, message='已跳过当前阶段。' if action == 'skip' else '')
+            elif action == 'switch':
+                phase = timer['phase']
+                remaining = self._remaining(timer, now)
+                duration = minutes(self.state.record['data'], phase) * 60
+                park = remaining if 0 < remaining < duration else None
+                target_label = PHASE_LABELS[other_phase(phase)]
+                target_message = f'可继续{target_label}。' if timer['parkedRemaining'] is not None else f'{target_label}待开始。'
+                message = f'已保留{PHASE_LABELS[phase]}剩余 {clock_text(park)}。' if park is not None else ''
+                next_timer = self._change_phase(timer, park=park, message=message + target_message)
+            elif action == 'skip':
+                next_timer = self._change_phase(timer, message=f'已跳过{PHASE_LABELS[timer["phase"]]}。')
             elif action == 'reset':
-                next_timer = self._idle(timer, timer['phase'])
+                next_timer = self._idle(timer, timer['phase'], message='当前阶段已重置。')
             else:
                 return self._view(timer, now)
 
@@ -226,8 +254,15 @@ class TimerService:
     def settings_transition(self, data, importing):
         timer = self._read()
         phase = timer['phase']
-        if importing or minutes(data, phase) != minutes(self.state.record['data'], phase):
+        previous_data = self.state.record['data']
+        parked_phase = other_phase(phase)
+        clear_parked = timer['parkedRemaining'] is not None and minutes(data, parked_phase) != minutes(previous_data, parked_phase)
+        if importing or clear_parked:
+            timer = {**timer, 'parkedRemaining': None}
+        if importing or minutes(data, phase) != minutes(previous_data, phase):
             return self._idle(timer, phase, data=data, message='计时时长已更新。')
+        if clear_parked:
+            return {**timer, 'seq': timer['seq'] + 1, 'message': '另一阶段时长已更新，下次按新时长计时。'}
         return self.state.record.get('timer')
 
     def rebase_automatic_credits(self, data, revision):

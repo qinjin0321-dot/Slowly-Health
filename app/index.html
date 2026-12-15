@@ -375,8 +375,11 @@ function applySharedTimer(snapshot) {
   remaining = snapshot.remaining;
   deadline = snapshot.deadline;
   running = snapshot.running;
-  $('timerStatus').textContent = snapshot.status;
+  const status = $('timerStatus');
+  if (status.textContent !== snapshot.status) status.textContent = snapshot.status;
   timerRender();
+  $('switch').textContent = phase === 'work' ? '切到休息' : '切到工作';
+  $('switch').title = '暂停当前阶段并保留剩余时间';
 }
 function syncSharedTimer(action) {
   try {

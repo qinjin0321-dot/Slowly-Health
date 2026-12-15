@@ -82,7 +82,7 @@
   <p id="next"></p>
   <div class="row controls">
     <button type="button" data-action="reset" disabled>重置</button>
-    <button type="button" data-action="switch" disabled>切换阶段</button>
+    <button type="button" data-action="switch" title="暂停当前阶段并保留剩余时间" disabled>切到休息</button>
     <button type="button" data-action="skip" disabled>跳过休息</button>
   </div>
   <p id="status" role="status">正在连接计时器…</p>
@@ -122,12 +122,14 @@
     get('progress').value = timer.progress;
     get('next').textContent = timer.next;
     get('breaks').textContent = '今日已休息 ' + timer.breaks + ' 次';
-    get('status').textContent = timer.status || '';
+    const status = get('status');
+    if (status.textContent !== (timer.status || '')) status.textContent = timer.status || '';
     const label = timer.button || '开始';
     toggle.textContent = label === '开始计时' ? '开始' : label === '开始休息' ? '休息' : label;
     toggle.setAttribute('aria-label', label);
     get('pin').setAttribute('aria-pressed', String(timer.topmost));
     get('pin').textContent = timer.topmost ? '取消置顶' : '置顶';
+    document.querySelector('[data-action=switch]').textContent = rest ? '切到工作' : '切到休息';
     controls.forEach(button => { button.disabled = button.dataset.action === 'skip' && !rest; });
     expander.disabled = false;
   }
