@@ -3,6 +3,7 @@ import socket
 import sys
 import tempfile
 import unittest
+from email.message import Message
 from pathlib import Path
 from ssl import SSLCertVerificationError
 from urllib.error import HTTPError, URLError
@@ -97,6 +98,30 @@ class DesktopTests(unittest.TestCase):
                     self.assertEqual(error.code, 400)
                     self.assertIn('HTTPS 证书', json.load(error)['error'])
             self.assertEqual(self.get_state(url)['releasesUrl'], OFFICIAL_RELEASES)
+
+    def test_desktop_release_check_reads_official_page_when_api_is_limited(self):
+        headers = Message()
+        headers['X-RateLimit-Remaining'] = '0'
+        limited = HTTPError('https://api.github.com/', 403, 'rate limit exceeded', headers, None)
+        page_url = OFFICIAL_RELEASES + '/tag/v9.0.0'
+        with serve_local(self.data_dir) as url:
+            state = self.get_state(url)
+            with patch('launcher.read_remote', side_effect=limited), patch('launcher.open_remote') as fetch_page:
+                page = fetch_page.return_value.__enter__.return_value
+                page.geturl.return_value = page_url
+                with self.post(url, 'check', state['token'], {}) as response:
+                    result = json.load(response)
+                self.assertEqual(result['version'], '9.0.0')
+                self.assertEqual(result['releaseUrl'], page_url)
+                self.assertFalse(result['available'])
+                fetch_page.assert_called_once_with(OFFICIAL_RELEASES + '/latest', 'text/html')
+
+                page.geturl.return_value = 'https://example.com/releases/tag/v9.0.0'
+                with self.assertRaises(HTTPError) as raised:
+                    self.post(url, 'check', state['token'], {})
+                with raised.exception as error:
+                    self.assertEqual(error.code, 400)
+
 
     def test_saves_in_desktop_directory_and_restores_after_restart(self):
         data = {'days': {}, 'habits': [{'id': 'test-habit'}], 'settings': {}}

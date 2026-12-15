@@ -1,9 +1,13 @@
 """Slowly Health local server. Python 3.9+, standard library only."""
-import argparse, datetime as dt, hashlib, json, os, re, secrets, sys, threading, urllib.request, urllib.parse, webbrowser
+import argparse, datetime as dt, hashlib, json, os, re, secrets, ssl, sys, threading, urllib.request, urllib.parse, webbrowser
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from ssl import SSLCertVerificationError
 from urllib.error import HTTPError, URLError
+
+try:
+    import certifi
+except ImportError:
+    certifi = None
 
 ROOT = Path(__file__).resolve().parent
 BASE = ROOT/'app'/'index.html'
@@ -55,9 +59,16 @@ def validate_timer(timer):
         raise ValueError('计时状态格式不正确')
     return {'phase': phase, 'remaining': remaining, 'deadline': deadline}
 
+def open_remote(url, accept):
+    context = ssl.create_default_context()
+    if certifi is not None:
+        context.load_verify_locations(cafile=certifi.where())
+    request = urllib.request.Request(url, headers={'User-Agent': 'Slowly-Health-Updater/1', 'Accept': accept})
+    return urllib.request.urlopen(request, timeout=20, context=context)
+
 def read_remote(url, max_bytes=LIMIT):
-    req=urllib.request.Request(url,headers={'User-Agent':'Slowly-Health-Updater/1','Accept':'application/vnd.github+json' if 'api.github.com/' in url else 'application/octet-stream'})
-    with urllib.request.urlopen(req,timeout=20) as res:
+    accept = 'application/vnd.github+json' if 'api.github.com/' in url else 'application/octet-stream'
+    with open_remote(url, accept) as res:
         dest=urllib.parse.urlsplit(res.geturl())
         if dest.scheme!='https' or dest.hostname not in {'api.github.com','github.com','release-assets.githubusercontent.com','objects.githubusercontent.com'}: raise ValueError('拒绝非 GitHub 下载地址')
         raw=res.read(max_bytes+1)
@@ -72,6 +83,22 @@ def latest_release(repo):
     if release.get('draft') or release.get('prerelease'):
         raise ValueError('拒绝非正式版')
     return release, tag, version
+
+def desktop_release_page():
+    with open_remote(f'{OFFICIAL_RELEASES}/latest', 'text/html') as response:
+        url = response.geturl()
+    tag_prefix = f'{OFFICIAL_RELEASES}/tag/'
+    if not url.startswith(tag_prefix):
+        raise ValueError('GitHub 发布页地址不正确')
+    version = url[len(tag_prefix):].removeprefix('v')
+    ver(version)
+    return {
+        'available': False,
+        'version': version,
+        'notes': '',
+        'releaseUrl': url,
+        'message': f'GitHub 发布页显示最新版本 {version}。API 暂时限流，桌面更新包请在发布页确认。',
+    }
 
 class State:
     def __init__(self, root=ROOT, verify=True, *, local_root=None, updates_enabled=True, timer_enabled=False):
@@ -156,9 +183,16 @@ class State:
         try:
             release, tag, version = latest_release(OFFICIAL_REPO)
         except HTTPError as error:
+            if error.code == 429 or (error.code == 403 and error.headers and (
+                error.headers.get('X-RateLimit-Remaining') == '0' or error.headers.get('Retry-After')
+            )):
+                try:
+                    return desktop_release_page()
+                except (URLError, TimeoutError, ValueError) as page_error:
+                    raise ValueError('GitHub API 暂时限流。可打开 GitHub 发布页查看。') from page_error
             raise ValueError(f'GitHub 返回 HTTP {error.code}。可打开 GitHub 发布页查看。') from error
         except (URLError, TimeoutError) as error:
-            if isinstance(getattr(error, 'reason', None), SSLCertVerificationError):
+            if isinstance(getattr(error, 'reason', None), ssl.SSLCertVerificationError):
                 raise ValueError('无法验证 GitHub 的 HTTPS 证书。可打开 GitHub 发布页查看。') from error
             raise ValueError('暂时无法连接 GitHub。可打开 GitHub 发布页查看。') from error
         expected_url = f'{OFFICIAL_RELEASES}/download/{tag}/{DESKTOP_ASSET}'
