@@ -250,7 +250,12 @@ let chosen=localDay(),weekOffset=0,editId=null;function current(){return db.days
 const desktopPreview = session?.updatesEnabled === false;
 const sharedTimer = session?.sharedTimer === true;
 if (desktopPreview) {
-  $('appVersion').textContent = '个人健康习惯 · 桌面练习版';
+  if (session.updatesMode === 'desktop-full') {
+    $('appVersion').textContent = '个人健康习惯 · 桌面版 ' + session.version;
+    document.title = '慢一点 · 桌面版 ' + session.version;
+  } else {
+    $('appVersion').textContent = '个人健康习惯 · 桌面练习版';
+  }
   $('timerHelp').textContent = sharedTimer
     ? '关闭工作台后，计时继续。退出应用、锁屏或休眠会暂停计时，之后可手动继续。'
     : '暂停后会保留剩余时间。运行中关闭应用时，下次打开按原定结束时间恢复。工作结束后，请确认开始休息。';

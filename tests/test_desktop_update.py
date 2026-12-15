@@ -5,6 +5,7 @@ import json
 import os
 from http.client import IncompleteRead
 from pathlib import Path
+from socket import timeout as SocketTimeout
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -152,7 +153,8 @@ try {
 
     def test_interrupted_and_timed_out_downloads_clean_partial_files(self):
         self.updater.consider(self.release, self.tag, self.version)
-        for error, message in ((IncompleteRead(b'partial'), '下载中断'), (TimeoutError(), '超时')):
+        for error, message in ((IncompleteRead(b'partial'), '下载中断'),
+                               (TimeoutError(), '超时'), (SocketTimeout('timed out'), '超时')):
             with self.subTest(error=type(error).__name__):
                 def open_fixture(url, mime):
                     if url.endswith('.sig'):
@@ -180,6 +182,7 @@ try {
             self.assertFalse(result['available'])
             self.assertIsNone(self.updater.candidate)
             for error, message in ((URLError('fixture offline'), '离线使用'),
+                                   (URLError(SocketTimeout('timed out')), '超时'),
                                    (HTTPError('fixture URL', 429, '', None, None), '限制')):
                 with self.subTest(error=type(error).__name__):
                     with patch('launcher.read_remote', side_effect=error):

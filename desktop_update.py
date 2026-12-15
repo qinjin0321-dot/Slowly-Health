@@ -17,6 +17,7 @@ from contextlib import contextmanager
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from http.client import HTTPException
+from socket import timeout as SocketTimeout
 from ssl import SSLCertVerificationError
 
 from desktop_build import DESKTOP_VERSION, TRUSTED_RELEASE_KEYS
@@ -49,7 +50,7 @@ def network_error(error, *, download=False):
     action = '下载更新包' if download else '检查桌面更新'
     if isinstance(reason, SSLCertVerificationError):
         return f'{action}失败，无法验证 GitHub 的 HTTPS 证书。'
-    if isinstance(reason, TimeoutError):
+    if isinstance(reason, (TimeoutError, SocketTimeout)):
         return f'{action}超时，请检查网络后重试。'
     if isinstance(error, HTTPError):
         if error.code in (403, 429):
