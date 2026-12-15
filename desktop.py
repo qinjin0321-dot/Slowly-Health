@@ -1,108 +1,24 @@
-"""Run the local health app in an independent Windows window."""
-
+"""Run the shared local timer and Windows entry points in one process."""
 import argparse
 from contextlib import contextmanager
 import ctypes
 import errno
 from http.server import ThreadingHTTPServer
-import json
+import logging
 import os
 from pathlib import Path
+import sys
 import threading
 
+from desktop_windows import DesktopWindows, TITLE, background
 from launcher import Handler, State
+from windows_shell import InstanceWake, enable_per_monitor_dpi
 
-
-TITLE = '慢一点 · 桌面练习版'
-FLOAT_TITLE = '慢一点 · 悬浮计时'
-FLOAT_PAGE = Path(__file__).resolve().parent / 'app' / 'timer-float.html'
+LOG = logging.getLogger(__name__)
 
 
 class AlreadyRunning(Exception):
     pass
-
-
-class DesktopWindows:
-    def __init__(self, webview, url):
-        self._webview = webview
-        self._lock = threading.Lock()
-        self._opening = False
-        self._closing = False
-        self._float = None
-        self._main = webview.create_window(
-            TITLE, url, width=1140, height=840, min_size=(800, 600), js_api=self
-        )
-        self._main.events.closing += self._close_with_main
-
-    def open_timer_float(self):
-        with self._lock:
-            if self._closing:
-                return False
-            if self._opening:
-                return True
-            existing = self._float
-            if existing is None or existing.events.closed.is_set():
-                existing = None
-                self._opening = True
-
-        if existing is not None:
-            existing.restore()
-            existing.show()
-            return True
-
-        try:
-            window = self._webview.create_window(
-                FLOAT_TITLE,
-                html=FLOAT_PAGE.read_text(encoding='utf-8'),
-                width=330,
-                height=305,
-                min_size=(310, 285),
-                on_top=True,
-                js_api=TimerFloatBridge(self._main),
-            )
-            window.events.closed += self._on_float_closed
-            with self._lock:
-                self._float = window
-                closing = self._closing
-            if closing:
-                window.destroy()
-            return not closing
-        finally:
-            with self._lock:
-                self._opening = False
-
-    def _close_with_main(self):
-        with self._lock:
-            self._closing = True
-            window = self._float
-        if window is not None and not window.events.closed.is_set():
-            window.destroy()
-
-    def _on_float_closed(self, window):
-        with self._lock:
-            if window is not self._float:
-                return
-            self._float = None
-            closing = self._closing
-        if not closing:
-            self._main.run_js("window.dispatchEvent(new Event('slowly:timer-float-closed'))")
-
-
-class TimerFloatBridge:
-    def __init__(self, main_window):
-        self._main = main_window
-
-    def snapshot(self):
-        return self._main.evaluate_js('window.slowlyDesktopTimer?.snapshot() ?? null')
-
-    def command(self, action):
-        if action not in ('toggle', 'reset', 'switch'):
-            raise ValueError('无法识别的计时操作')
-        self._main.run_js(f'window.slowlyDesktopTimer?.command({json.dumps(action)})')
-
-    def show_main(self):
-        self._main.restore()
-        self._main.show()
 
 
 @contextmanager
@@ -126,36 +42,81 @@ def single_instance(data_dir):
 
 
 @contextmanager
-def serve_local(data_dir):
-    state = State(local_root=data_dir, updates_enabled=False, timer_enabled=True)
+def desktop_runtime(data_dir, updater=None):
+    options = {'local_root': data_dir, 'updates_enabled': False, 'timer_enabled': True, 'shared_timer': True}
+    if updater is not None:
+        options['desktop_updater'] = updater
+    state = State(**options)
     with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
         server.state = state
         server.host = f'127.0.0.1:{server.server_port}'
         thread = threading.Thread(target=server.serve_forever, name='slowly-local-server', daemon=True)
+        state.start_timer()
         thread.start()
         try:
-            yield f'http://{server.host}/'
+            yield f'http://{server.host}/', state
         finally:
             server.shutdown()
             thread.join()
+            state.stop_timer()
+
+
+@contextmanager
+def serve_local(data_dir):
+    with desktop_runtime(data_dir) as (url, _):
+        yield url
+
+
+def _check_updates(state):
+    with state.update_lock:
+        try:
+            state.check_desktop()
+        except (OSError, ValueError):
+            LOG.info('Startup update check unavailable', exc_info=True)
 
 
 def main():
+    from desktop_update import DesktopUpdater, mark_ready, run_worker
+
     parser = argparse.ArgumentParser(description=TITLE)
     parser.add_argument('--data-dir', type=Path, help='Use a separate directory for development records')
+    parser.add_argument('--no-update-check', action='store_true', help='Suppress the optional startup check')
+    parser.add_argument('--desktop-update-worker', type=Path, help=argparse.SUPPRESS)
+    parser.add_argument('--desktop-update-parent', type=int, help=argparse.SUPPRESS)
+    parser.add_argument('--desktop-update-ready', type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
-    try:
-        data_dir = args.data_dir or Path(os.environ['LOCALAPPDATA']) / 'SlowlyHealthDesktop'
-        with single_instance(data_dir), serve_local(data_dir) as url:
-            import webview
+    executable = Path(sys.executable) if getattr(sys, 'frozen', False) else None
+    if args.desktop_update_worker is not None:
+        if executable is None or args.desktop_update_parent is None:
+            return 2
+        return run_worker(executable, args.desktop_update_worker, args.desktop_update_parent)
 
-            webview.settings['ALLOW_DOWNLOADS'] = True
-            DesktopWindows(webview, url)
-            webview.start(gui='edgechromium', private_mode=False, storage_path=str(data_dir / 'webview'))
-    except AlreadyRunning:
-        ctypes.windll.user32.MessageBoxW(None, '桌面练习版已经打开，请切回原窗口。', TITLE, 0x40)
+    try:
+        data_dir = (args.data_dir or Path(os.environ['LOCALAPPDATA']) / 'SlowlyHealthDesktop').resolve()
+        data_dir.mkdir(parents=True, exist_ok=True)
+        logging.basicConfig(filename=data_dir / 'desktop.log', encoding='utf-8', level=logging.WARNING)
+        enable_per_monitor_dpi()
+        with InstanceWake(data_dir) as wake:
+            try:
+                with single_instance(data_dir):
+                    updater = DesktopUpdater(data_dir, executable=executable)
+                    with desktop_runtime(data_dir, updater) as (url, state):
+                        import webview
+
+                        webview.settings['ALLOW_DOWNLOADS'] = True
+                        ready = None
+                        if args.desktop_update_ready is not None and executable is not None:
+                            ready = lambda: mark_ready(executable, args.desktop_update_ready)
+                        windows = DesktopWindows(webview, url, state, data_dir, updater=updater, ready=ready)
+                        wake.listen(windows.open_timer_float)
+                        if updater.auto and not args.no_update_check:
+                            background(lambda: _check_updates(state))
+                        webview.start(gui='edgechromium', private_mode=False, storage_path=str(data_dir / 'webview'))
+            except AlreadyRunning:
+                wake.signal()
     except Exception as exc:
-        ctypes.windll.user32.MessageBoxW(None, f'无法启动桌面练习版。\n\n{exc}', TITLE, 0x10)
+        LOG.exception('Desktop failed to start')
+        ctypes.windll.user32.MessageBoxW(None, f'无法启动慢一点。\n\n{exc}', TITLE, 0x10)
         return 1
     return 0
 

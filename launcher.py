@@ -3,6 +3,7 @@ import argparse, datetime as dt, hashlib, json, os, re, secrets, ssl, sys, threa
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError, URLError
+from timer_service import TimerService
 
 try:
     import certifi
@@ -64,7 +65,19 @@ def open_remote(url, accept):
     if certifi is not None:
         context.load_verify_locations(cafile=certifi.where())
     request = urllib.request.Request(url, headers={'User-Agent': 'Slowly-Health-Updater/1', 'Accept': accept})
-    return urllib.request.urlopen(request, timeout=20, context=context)
+    return urllib.request.build_opener(
+        urllib.request.HTTPSHandler(context=context), GitHubRedirects(),
+    ).open(request, timeout=20)
+
+
+class GitHubRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        dest = urllib.parse.urlsplit(newurl)
+        if (dest.scheme != 'https' or dest.hostname not in {
+                'api.github.com', 'github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com',
+        } or dest.username or dest.password or dest.port not in (None, 443)):
+            raise ValueError('拒绝非官方 GitHub 重定向')
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 def read_remote(url, max_bytes=LIMIT):
     accept = 'application/vnd.github+json' if 'api.github.com/' in url else 'application/octet-stream'
@@ -101,9 +114,12 @@ def desktop_release_page():
     }
 
 class State:
-    def __init__(self, root=ROOT, verify=True, *, local_root=None, updates_enabled=True, timer_enabled=False):
+    def __init__(self, root=ROOT, verify=True, *, local_root=None, updates_enabled=True,
+                 timer_enabled=False, shared_timer=False, desktop_updater=None):
         local_root = root if local_root is None else Path(local_root)
         self.root = root
+        self.root_id = hashlib.sha256(str(local_root.resolve()).encode()).hexdigest()[:24]
+        self.service = 'slowly-health-browser' if updates_enabled else 'slowly-health-desktop'
         self.base = root / 'app' / 'index.html'
         self.runtime = local_root / 'runtime'
         self.data = local_root / 'data' / 'health.json'
@@ -115,7 +131,8 @@ class State:
         self.token = secrets.token_urlsafe(32)
         self.candidate = None
         self.updates_enabled = updates_enabled
-        self.timer_enabled = timer_enabled
+        self.desktop_updater = desktop_updater
+        self.timer_enabled = timer_enabled or shared_timer
         self.base_version = html_version(self.base.read_bytes())
         self.active = {'current': self.base_version, 'previous': None}
         self.settings = {'repo': '', 'auto': False}
@@ -124,6 +141,7 @@ class State:
             self.active = load(self.pointer, self.active)
         self.record = load(self.data, {'revision': 0, 'data': None})
         if not isinstance(self.record,dict) or not isinstance(self.record.get('revision'),int): raise ValueError('数据文件异常，请从备份恢复')
+        self.timer = TimerService(self) if shared_timer else None
         if verify: self.page()  # fail loudly, never silently overwrite damaged data
     def path(self,v):
         ver(v); return self.base if v==self.base_version else self.runtime/'versions'/v/'index.html'
@@ -143,25 +161,66 @@ class State:
                 updatesEnabled=False, updatesMode='desktop-check',
                 repo=OFFICIAL_REPO, releasesUrl=OFFICIAL_RELEASES,
             )
+        if self.desktop_updater is not None:
+            from desktop_update import DESKTOP_VERSION
+            details.update(version=DESKTOP_VERSION, updatesMode='desktop-full', auto=self.desktop_updater.auto,
+                           desktopUpdate=self.desktop_updater.latest)
         return details
     def backup(self,reason):
         if self.data.exists():
             name=dt.datetime.now().strftime('%Y%m%d-%H%M%S-%f')+'-'+reason+'.json'; atomic(self.backups/name,self.data.read_bytes())
-    def save(self,payload):
-        if payload.get('revision')!=self.record['revision']: raise ValueError('记录已在其他页面修改，请先导出当前记录，再刷新页面')
-        data=payload.get('data')
-        if not isinstance(data,dict) or not isinstance(data.get('days'),dict) or not isinstance(data.get('habits'),list) or not isinstance(data.get('settings'),dict): raise ValueError('数据格式不正确')
-        timer = self.record.get('timer')
-        if self.timer_enabled and 'timer' in payload:
-            timer = validate_timer(payload['timer'])
-        rec = {'revision': self.record['revision'] + 1, 'data': data}
-        if timer is not None:
-            rec['timer'] = timer
-        if payload.get('import') or (self.data.exists() and dt.date.fromtimestamp(self.data.stat().st_mtime)!=dt.date.today()): self.backup('import' if payload.get('import') else 'daily')
-        dump(self.data, rec)
-        self.record = rec
-        return {'revision': rec['revision']}
+    def persist_record(self, record, *, importing=False):
+        if importing or (self.data.exists() and dt.date.fromtimestamp(self.data.stat().st_mtime) != dt.date.today()):
+            self.backup('import' if importing else 'daily')
+        dump(self.data, record)
+        self.record = record
+
+    def start_timer(self):
+        if self.timer is not None:
+            self.timer.start()
+
+    def stop_timer(self):
+        if self.timer is not None:
+            self.timer.stop()
+
+    def timer_snapshot(self):
+        return self.timer.snapshot()
+
+    def timer_command(self, action, seq=None):
+        return self.timer.command(action, seq)
+
+    def interrupt_timer(self, reason):
+        return self.timer.interrupt(reason)
+
+    def save(self, payload):
+        with self.lock:
+            importing = bool(payload.get('import'))
+            data = payload.get('data')
+            if not isinstance(data,dict) or not isinstance(data.get('days'),dict) or not isinstance(data.get('habits'),list) or not isinstance(data.get('settings'),dict):
+                raise ValueError('数据格式不正确')
+            credits = []
+            if payload.get('revision') != self.record['revision']:
+                merged = self.timer.rebase_automatic_credits(data, payload.get('revision')) if self.timer and not importing else None
+                if merged is None:
+                    raise ValueError('记录已在其他页面修改，请先导出当前记录，再刷新页面')
+                data, credits = merged
+            timer = self.record.get('timer')
+            if self.timer is not None:
+                timer = self.timer.settings_transition(data, importing)
+            elif self.timer_enabled and 'timer' in payload:
+                timer = validate_timer(payload['timer'])
+            record = {'revision': self.record['revision'] + 1, 'data': data}
+            if timer is not None:
+                record['timer'] = timer
+            self.persist_record(record, importing=importing)
+            result = {'revision': record['revision']}
+            if credits:
+                result['restCredits'] = credits
+            return result
     def configure(self,payload):
+        if self.desktop_updater is not None:
+            self.desktop_updater.configure(payload.get('auto'), dump)
+            return self.info()
         repo=str(payload.get('repo','')).strip()
         if repo and (not REPO.fullmatch(repo) or repo.split('/')[1] in {'.','..'}): raise ValueError('请输入 GitHub 用户名/仓库名（公开仓库）')
         obj={'repo':repo,'auto':bool(payload.get('auto'))}; dump(self.config,obj); self.settings=obj; self.candidate=None; return self.info()
@@ -180,6 +239,9 @@ class State:
         self.candidate={'version':v,'url':url,'digest':digest.split(':')[1].lower(),'size':a['size'],'notes':str(rel.get('body') or '')[:4000]}
         return {'available':True,'version':v,'notes':self.candidate['notes'],'message':'发现正式版本 '+v}
     def check_desktop(self):
+        if self.desktop_updater is not None:
+            self.desktop_updater.candidate = None
+            self.desktop_updater.latest = None
         try:
             release, tag, version = latest_release(OFFICIAL_REPO)
         except HTTPError as error:
@@ -187,7 +249,10 @@ class State:
                 error.headers.get('X-RateLimit-Remaining') == '0' or error.headers.get('Retry-After')
             )):
                 try:
-                    return desktop_release_page()
+                    result = desktop_release_page()
+                    if self.desktop_updater is not None:
+                        self.desktop_updater.latest = result
+                    return result
                 except (URLError, TimeoutError, ValueError) as page_error:
                     raise ValueError('GitHub API 暂时限流。可打开 GitHub 发布页查看。') from page_error
             raise ValueError(f'GitHub 返回 HTTP {error.code}。可打开 GitHub 发布页查看。') from error
@@ -195,6 +260,8 @@ class State:
             if isinstance(getattr(error, 'reason', None), ssl.SSLCertVerificationError):
                 raise ValueError('无法验证 GitHub 的 HTTPS 证书。可打开 GitHub 发布页查看。') from error
             raise ValueError('暂时无法连接 GitHub。可打开 GitHub 发布页查看。') from error
+        if self.desktop_updater is not None:
+            return self.desktop_updater.consider(release, tag, version)
         expected_url = f'{OFFICIAL_RELEASES}/download/{tag}/{DESKTOP_ASSET}'
         has_desktop_package = any(
             asset.get('name') == DESKTOP_ASSET
@@ -239,14 +306,25 @@ class Handler(BaseHTTPRequestHandler):
     def trusted(self):
         return self.headers.get('Host')==self.server.host and self.headers.get('Sec-Fetch-Site','') not in ('cross-site','same-site') and (not self.headers.get('Origin') or self.headers.get('Origin')=='http://'+self.server.host)
     def do_GET(self):
-        if not self.trusted(): return self.send(403,{'error':'仅允许本机访问'})
+        if not self.trusted():
+            return self.send(403, {'code': 'origin_denied', 'error': '仅允许本机访问'})
+        s = self.server.state
         try:
-            with self.server.state.lock:
-                s=self.server.state
-                if self.path in ('/','/index.html'): return self.send(200,s.page(),'text/html; charset=utf-8')
+            if self.path == '/api/ping':
+                return self.send(200, {'service': s.service, 'root_id': s.root_id})
+            if self.path == '/api/timer' and s.timer is not None:
+                return self.send(200, s.timer_snapshot())
+            with s.lock:
+                if self.path in ('/', '/index.html'):
+                    return self.send(200, s.page(), 'text/html; charset=utf-8')
                 if self.path == '/api/state':
-                    record = {**s.record, 'token': s.token, **s.info()}
-                    if s.timer_enabled:
+                    snapshot = s.timer_snapshot() if s.timer is not None else None
+                    record = {
+                        **s.record, 'token': s.token, 'service': s.service, 'root_id': s.root_id, **s.info(),
+                    }
+                    if snapshot is not None:
+                        record.update(sharedTimer=True, timer=snapshot)
+                    elif s.timer_enabled:
                         record.setdefault('timer', None)
                     else:
                         record.pop('timer', None)
@@ -257,17 +335,39 @@ class Handler(BaseHTTPRequestHandler):
         with s.lock: return s.rollback()
     def do_POST(self):
         s=self.server.state
-        if not self.trusted() or self.headers.get('X-Slowly-Token')!=s.token or self.headers.get('Content-Type')!='application/json': return self.send(403,{'error':'请求未授权'})
+        if not self.trusted():
+            return self.send(403, {'code': 'origin_denied', 'error': '请求来源未授权'})
+        token = self.headers.get('X-Slowly-Token', '')
+        if not secrets.compare_digest(token.encode(), s.token.encode()):
+            return self.send(403, {'code': 'session_expired', 'error': '本地会话已失效，请重新连接'})
+        if self.headers.get_content_type() != 'application/json':
+            return self.send(415, {'error': '请求必须使用 JSON'})
         try:
             size=int(self.headers.get('Content-Length','0'))
             if not 0<size<=LIMIT: raise ValueError('请求大小不正确')
             p=json.loads(self.rfile.read(size));
             if not isinstance(p,dict): raise ValueError('请求格式不正确')
-            with (s.lock if self.path=='/api/save' else s.update_lock):
-                fn={'/api/save':lambda:s.save(p),'/api/config':lambda:s.configure(p),'/api/check':s.check,'/api/install':lambda:s.install(p.get('version')),'/api/rollback':lambda:self.rollback_locked(s)}.get(self.path)
-                if not fn: return self.send(404,{'error':'未找到'})
-                if not s.updates_enabled and self.path not in ('/api/save', '/api/check'):
-                    return self.send(403, {'error': '桌面版请通过 GitHub 发布页下载完整更新包'})
+            if self.path == '/api/save':
+                return self.send(200, s.save(p))
+            if self.path == '/api/timer' and s.timer is not None:
+                if type(p.get('seq')) is not int:
+                    raise ValueError('缺少计时状态序号，请刷新后重试')
+                return self.send(200, s.timer_command(p.get('action'), p['seq']))
+            operations = {
+                '/api/config': lambda: s.configure(p), '/api/check': s.check,
+                '/api/install': lambda: s.install(p.get('version')), '/api/rollback': lambda: self.rollback_locked(s),
+            }
+            if s.desktop_updater is not None and not s.updates_enabled:
+                operations['/api/desktop-install'] = lambda: s.desktop_updater.prepare(p.get('version'), open_remote)
+            fn = operations.get(self.path)
+            if fn is None:
+                return self.send(404, {'error': '未找到'})
+            desktop_operations = {'/api/check'}
+            if s.desktop_updater is not None:
+                desktop_operations.update(('/api/config', '/api/desktop-install'))
+            if not s.updates_enabled and self.path not in desktop_operations:
+                return self.send(403, {'error': '桌面版请通过 GitHub 发布页下载完整更新包'})
+            with s.update_lock:
                 result=fn()
             self.send(200,result)
         except Exception as e: self.send(400,{'error':str(e)})

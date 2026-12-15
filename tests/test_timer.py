@@ -1,11 +1,8 @@
-import json
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
-from urllib.request import ProxyHandler, Request, build_opener
 
-from desktop import serve_local
 from launcher import State
 
 
@@ -17,35 +14,14 @@ class TimerPersistenceTests(unittest.TestCase):
         self.data = {'days': {}, 'habits': [], 'settings': {}}
         self.running = {'phase': 'rest', 'remaining': 300, 'deadline': 1_793_160_000_000}
         self.paused = {'phase': 'rest', 'remaining': 218.375, 'deadline': None}
-        self.opener = build_opener(ProxyHandler({}))
-
-    def get_record(self, url):
-        with self.opener.open(url + 'api/state', timeout=5) as response:
-            return json.load(response)
-
-    def save_record(self, url, record, **fields):
-        request = Request(
-            url + 'api/save',
-            data=json.dumps({'revision': record['revision'], 'data': self.data, **fields}).encode(),
-            headers={'Content-Type': 'application/json', 'X-Slowly-Token': record['token']},
-        )
-        with self.opener.open(request, timeout=5) as response:
-            return json.load(response)
-
-    def test_desktop_restores_deadline_and_pause_across_restarts(self):
-        with serve_local(self.data_dir) as url:
-            before = self.get_record(url)
-            self.assertIsNone(before['timer'])
-            self.save_record(url, before, timer=self.running)
-
-        with serve_local(self.data_dir) as url:
-            running = self.get_record(url)
-            self.assertEqual(running['timer'], self.running)
-            self.save_record(url, running, timer=self.paused)
-            self.save_record(url, self.get_record(url))
-
-        with serve_local(self.data_dir) as url:
-            self.assertEqual(self.get_record(url)['timer'], self.paused)
+    def test_desktop_preview_timer_envelope_remains_readable(self):
+        state = State(local_root=self.data_dir, timer_enabled=True)
+        state.save({'revision': 0, 'data': self.data, 'timer': self.running})
+        state = State(local_root=self.data_dir, timer_enabled=True)
+        self.assertEqual(state.record['timer'], self.running)
+        state.save({'revision': 1, 'data': self.data, 'timer': self.paused})
+        state.save({'revision': 2, 'data': self.data})
+        self.assertEqual(State(local_root=self.data_dir, timer_enabled=True).record['timer'], self.paused)
 
     def test_completion_and_check_in_share_one_write(self):
         state = State(local_root=self.data_dir, timer_enabled=True)

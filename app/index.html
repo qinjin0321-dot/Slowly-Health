@@ -215,16 +215,48 @@ body{font-size:14px;line-height:1.5}main{max-width:1280px;height:100vh;height:10
 let db={days:{},care:{},settings:{work:30,rest:5,sound:false},habits:defaultHabits()};
 function migrate(old){const out={...db,...old,habits:defaultHabits()};out.days={};for(const [d,r] of Object.entries(old.days||{})){const q={...blank(),...r,values:{}};for(const i of q.habits||[]){if(i!==1)q.values['h'+i]=1}if(q.breaks>0)q.values.h1=q.breaks;else if(q.habits.includes(1))q.legacyBreakCheck=true;if(q.warm)q.legacyWarm=true;out.days[d]=q}return out}
 const managed=location.protocol==='http:'&&location.hostname==='127.0.0.1';let session=null,revision=0,saveFailed=false,importing=false;
-function localApi(path,payload){const x=new XMLHttpRequest();x.open(payload===undefined?'GET':'POST',path,false);if(payload!==undefined){x.setRequestHeader('Content-Type','application/json');x.setRequestHeader('X-Slowly-Token',session.token)}x.send(payload===undefined?null:JSON.stringify(payload));let r=JSON.parse(x.responseText);if(x.status!==200)throw Error(r.error||'本地服务异常');return r}
+function localReply(path, payload) {
+  const request = new XMLHttpRequest();
+  const posting = payload !== undefined;
+  request.open(posting ? 'POST' : 'GET', path, false);
+  if (posting) {
+    request.setRequestHeader('Content-Type', 'application/json; charset=utf-8');
+    request.setRequestHeader('X-Slowly-Token', session.token);
+  }
+  request.send(posting ? JSON.stringify(payload) : null);
+  return { status: request.status, body: JSON.parse(request.responseText) };
+}
+function refreshLocalSession() {
+  if (!session?.service || !session.root_id) return false;
+  try {
+    const {status, body} = localReply('/api/state');
+    if (status !== 200 || body.service !== session.service || body.root_id !== session.root_id || !body.token) return false;
+    session.token = body.token;
+    return true;
+  } catch {
+    return false;
+  }
+}
+function localApi(path, payload) {
+  let result = localReply(path, payload);
+  if (payload !== undefined && result.status === 403 && result.body.code === 'session_expired' && refreshLocalSession()) {
+    result = localReply(path, payload);
+  }
+  if (result.status !== 200) throw Error(result.body.error || '本地服务异常');
+  return result.body;
+}
 let migrated=false;if(managed){try{session=localApi('/api/state');revision=session.revision;if(session.data)db={...db,...session.data}}catch(e){saveFailed=true;document.getElementById('globalSave').textContent='本地服务不可用，禁止覆盖历史数据';alert('未能读取本地数据。请关闭此页，检查启动器后重开。')}}else{try{const old=JSON.parse(localStorage.getItem(KEY)||'null');if(old&&old.days&&Array.isArray(old.habits))db={...db,...old};else{const legacy=JSON.parse(localStorage.getItem(OLD)||'null');if(legacy&&legacy.days){db=migrate(legacy);migrated=true}}}catch(e){}}
 let chosen=localDay(),weekOffset=0,editId=null;function current(){return db.days[chosen]||(db.days[chosen]={...blank(),values:{}})}
 const desktopPreview = session?.updatesEnabled === false;
+const sharedTimer = session?.sharedTimer === true;
 if (desktopPreview) {
   $('appVersion').textContent = '个人健康习惯 · 桌面练习版';
-  $('timerHelp').textContent = '暂停后会保留剩余时间。运行中关闭应用时，下次打开按原定结束时间恢复。工作结束后，请确认开始休息。';
+  $('timerHelp').textContent = sharedTimer
+    ? '关闭工作台后，计时继续。退出应用、锁屏或休眠会暂停计时，之后可手动继续。'
+    : '暂停后会保留剩余时间。运行中关闭应用时，下次打开按原定结束时间恢复。工作结束后，请确认开始休息。';
   $('storageHelp').textContent = '健康记录默认保存在 %LOCALAPPDATA%\\SlowlyHealthDesktop\\data\\health.json。请定期备份。共用电脑上的其他使用者可能访问本地记录。';
 }
-function store(){try{if(managed){if(!session)throw Error('未读取原记录');const payload={revision,data:db,import:importing};if(desktopPreview)payload.timer={phase,remaining,deadline:running?deadline:null};const r=localApi('/api/save',payload);revision=r.revision}else{localStorage.setItem(KEY,JSON.stringify(db))}saveFailed=false;$('saved').textContent='已保存到本机 · '+new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'});$('globalSave').textContent='已保存';$('saved').style.color='';return true}catch(e){saveFailed=true;$('saved').textContent='保存失败：'+e.message+'；请导出 JSON 备份。';$('globalSave').textContent='⚠ 保存失败，请备份';$('saved').style.color='#a44';return false}}
+function store(){try{if(managed){if(!session)throw Error('未读取原记录');const payload={revision,data:db,import:importing};if(desktopPreview&&!sharedTimer)payload.timer={phase,remaining,deadline:running?deadline:null};const r=localApi('/api/save',payload);revision=r.revision;for(const day of r.restCredits||[]){const record=db.days[day]||(db.days[day]=blank());record.breaks=(Number(record.breaks)||0)+1;record.values={...record.values,h1:record.breaks};}}else{localStorage.setItem(KEY,JSON.stringify(db))}saveFailed=false;$('saved').textContent='已保存到本机 · '+new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'});$('globalSave').textContent='已保存';$('saved').style.color='';return true}catch(e){saveFailed=true;$('saved').textContent='保存失败：'+e.message+'；请导出 JSON 备份。';$('globalSave').textContent='⚠ 保存失败，请备份';$('saved').style.color='#a44';return false}}
 
 function habitValue(h,r){return Number(r?.values?.[h.id]||0)}function scheduled(h,d){return (!h.since||d>=h.since)&&(!h.archivedAt||d<h.archivedAt)&&(h.freq==='daily'||(h.freq==='workday'?[1,2,3,4,5]:h.week||[]).includes(new Date(d+'T12:00:00').getDay()))}function active(d){return db.habits.filter(h=>scheduled(h,d)&&(!h.archived||h.archivedAt>d))}function progress(d,r){const a=active(d).filter(h=>!h.optional);return [a.filter(h=>habitValue(h,r)>=h.goal).length,a.length]}
 function change(){store();renderStats();renderHistory();renderHabits();renderWeek();renderTrend()}
@@ -321,6 +353,7 @@ function renderLids() {
 function renderStats(){const r=current();const [a,b]=progress(chosen,r);$('habitcount').textContent=`${a} / ${b}`;$('habitbar').style.width=(b?100*a/b:0)+'%';$('breaks').textContent=r.breaks;$('minus').disabled=r.breaks<=0}function renderDay(){const r=current();$('day').value=chosen;$('tab-today').textContent=chosen===localDay()?'今日打卡':'补打卡';$('day').max=localDay();$('recordDate').textContent=chosen;$('next').disabled=chosen>=localDay();diaryInputs.forEach(id=>$(id).value=r[id]??'');renderScores(r);renderLids();renderStats();renderHistory();renderHabits();renderWeek();renderTrend()}function setDay(d){if(d&&d<=localDay()){chosen=d;renderDay()}}$('day').onchange=e=>setDay(e.target.value);$('prev').onclick=()=>setDay(dateShift(chosen,-1));$('next').onclick=()=>setDay(dateShift(chosen,1));$('today').onclick=()=>setDay(localDay());$('plus').onclick=()=>setValue(db.habits.find(h=>h.id==='h1'),current().breaks+1);$('minus').onclick=()=>setValue(db.habits.find(h=>h.id==='h1'),current().breaks-1);for(const id of ['appointment','internal']){$(id).checked=!!db.care[id];$(id).onchange=e=>{db.care[id]=e.target.checked;store()}}
 function renderHistory(){const body=$('history');body.replaceChildren();for(let i=0;i<14;i++){const day=dateShift(localDay(),-i),r=db.days[day],tr=document.createElement('tr'),td=document.createElement('td'),b=document.createElement('button');b.textContent=day;b.onclick=()=>{setDay(day);showPage('diary')};td.append(b);tr.append(td);const vals=r?[progress(day,r).join('/'),r.breaks,r.dry,r.mouth,r.tight,r.sleep,r.lids.map(i=>lids[i]).join('、')]:[];for(let j=0;j<7;j++){const cell=document.createElement('td');cell.textContent=vals[j]==null||vals[j]===''?'—':String(vals[j]);tr.append(cell)}body.append(tr)}}
 let phase='work',remaining=0,deadline=0,running=false,audio=null,floatWin=null,floatKind='',floatOpening=false,floatMini=false;
+let sharedSequence;
 function duration(){return Number(db.settings[phase])*60}
 function clockText(){const sec=Math.max(0,Math.ceil(remaining));return `${String(Math.floor(sec/60)).padStart(2,'0')}:${String(sec%60).padStart(2,'0')}`}
 function pct(){return Math.max(0,Math.min(100,100*(1-remaining/duration())))}
@@ -328,10 +361,36 @@ function startLabel(){return running?'暂停':remaining<duration()?'继续':phas
 function timerRender(){ $('clock').textContent=clockText();$('phase').textContent=phase==='work'?'工作阶段':'休息阶段';$('hint').textContent=phase==='work'?'专注工作，记得自然眨眼':'离开屏幕，放松眼睛与眉心';$('start').textContent=startLabel();$('switch').textContent=phase==='work'?'直接休息':'返回工作';$('timerbar').style.width=pct()+'%';$('timerShortcut').textContent=(phase==='work'?'工作':'休息')+' · '+clockText()+(running?'':' · 未运行');document.title=(running?clockText()+' · ':'')+'慢一点 · 健康习惯 V2.3.1';renderFloat()}
 function beep(){if(!audio||!$('sound').checked)return;try{const o=audio.createOscillator(),g=audio.createGain();o.connect(g);g.connect(audio.destination);o.frequency.value=660;g.gain.setValueAtTime(.06,audio.currentTime);g.gain.exponentialRampToValueAtTime(.001,audio.currentTime+.65);o.start();o.stop(audio.currentTime+.7)}catch(e){}}
 function enableSound(){if($('sound').checked){try{audio=audio||new (window.AudioContext||window.webkitAudioContext)();audio.resume().catch(()=>{})}catch(e){}}}
+function applySharedTimer(snapshot) {
+  if (snapshot.revision !== revision && !saveFailed) {
+    const fresh = localApi('/api/state');
+    if (fresh.data) db = {...db, ...fresh.data};
+    revision = fresh.revision;
+    snapshot = fresh.timer;
+    syncTimerSettings();
+    renderStats(); renderHistory(); renderHabits(); renderWeek(); renderTrend();
+  }
+  sharedSequence = snapshot.seq;
+  phase = snapshot.phase;
+  remaining = snapshot.remaining;
+  deadline = snapshot.deadline;
+  running = snapshot.running;
+  $('timerStatus').textContent = snapshot.status;
+  timerRender();
+}
+function syncSharedTimer(action) {
+  try {
+    const payload = action ? {action, seq: sharedSequence} : undefined;
+    applySharedTimer(localApi('/api/timer', payload));
+  } catch (error) {
+    $('timerStatus').textContent = error.message || '暂时无法连接本机计时服务。';
+  }
+}
 function saveTimer() {
   if (desktopPreview && !store()) $('timerStatus').textContent = '计时状态保存失败，请重试或先备份记录。';
 }
 function tick() {
+  if (sharedTimer) return;
   if (!running) return;
   const now = Date.now();
   if (!desktopPreview && now - deadline > 60000) {
@@ -364,6 +423,7 @@ function tick() {
   timerRender();
 }
 function toggleTimer() {
+  if (sharedTimer) return syncSharedTimer('toggle');
   enableSound();
   if (running) {
     tick();
@@ -378,6 +438,10 @@ function toggleTimer() {
   timerRender();
 }
 function resetTimer(persist=true) {
+  if (sharedTimer) {
+    if (persist) syncSharedTimer('reset');
+    return;
+  }
   running = false;
   remaining = duration();
   $('timerStatus').textContent = '';
@@ -385,12 +449,13 @@ function resetTimer(persist=true) {
   timerRender();
 }
 function switchTimer() {
+  if (sharedTimer) return syncSharedTimer('switch');
   phase = phase === 'work' ? 'rest' : 'work';
   resetTimer();
 }
 $('start').onclick=toggleTimer;$('reset').onclick=resetTimer;$('switch').onclick=switchTimer;
 function syncTimerSettings(){for(const id of ['work','rest']){const v=Number(db.settings[id]),max=id==='work'?180:60;db.settings[id]=Number.isInteger(v)&&v>=1&&v<=max?v:id==='work'?30:5;$(id).value=db.settings[id]}$('sound').checked=!!db.settings.sound}
-syncTimerSettings();for(const id of ['work','rest','sound']){$(id).onchange=()=>{const el=$(id);if(id!=='sound'&&(!el.validity.valid||el.value==='')){el.value=db.settings[id];return}db.settings[id]=id==='sound'?el.checked:Number(el.value);if(id===phase){running=false;remaining=duration();$('timerStatus').textContent='时长已更新。'}if(id==='sound')enableSound();timerRender();store()}}
+syncTimerSettings();for(const id of ['work','rest','sound']){$(id).onchange=()=>{const el=$(id);if(id!=='sound'&&(!el.validity.valid||el.value==='')){el.value=db.settings[id];return}db.settings[id]=id==='sound'?el.checked:Number(el.value);if(sharedTimer){if(store())syncSharedTimer();return;}if(id===phase){running=false;remaining=duration();$('timerStatus').textContent='时长已更新。'}if(id==='sound')enableSound();timerRender();store()}}
 const FLOAT_CSS=`*{box-sizing:border-box}html,body{margin:0;min-height:100%;background:#f4f8f4;color:#233a32;font:13px/1.35 -apple-system,BlinkMacSystemFont,'Microsoft YaHei',sans-serif}body{--accent:#42735b;--soft:#dce9df;padding:10px 12px}body.rest{--accent:#986b37;--soft:#f1e2ca;background:#fff9ef}button{font:inherit;cursor:pointer;color:var(--accent);background:transparent;border:1px solid #cbdad0;border-radius:7px;padding:5px 8px}button:hover{background:var(--soft)}button:focus-visible{outline:2px solid var(--accent)}.top,.controls,.minirow{display:flex;align-items:center;gap:7px}.top{justify-content:space-between}.brand{display:flex;align-items:center;gap:5px;font-weight:650;color:var(--accent)}.brand svg{width:17px;height:17px}.tools{display:flex;gap:5px}.tools button{padding:2px 6px}.state{text-align:center;color:#61766b;margin-top:3px}.time{text-align:center;font-size:43px;font-weight:650;font-variant-numeric:tabular-nums;letter-spacing:1px;line-height:1.15;color:var(--accent)}.bar{height:4px;border-radius:8px;overflow:hidden;background:var(--soft);margin:7px 0 8px}.bar div{height:100%;background:var(--accent)}.controls{justify-content:center}.controls button:first-child{background:var(--accent);border-color:var(--accent);color:white;min-width:74px}.next,.message{text-align:center;color:#61766b;font-size:11px;margin:5px 0 0}.message:empty{display:none}.message{color:var(--accent);font-weight:600}.minirow{display:none}.mini .full{display:none}.mini .minirow{display:flex;justify-content:space-between;flex-wrap:wrap}.mini .minirow strong{font-size:26px;color:var(--accent);font-variant-numeric:tabular-nums}.mini .minirow button{padding:4px 6px}.mini .message{margin-top:4px}.mode{font-size:10px;color:#6b7e75;text-align:center;margin-top:3px}`;
 const FLOAT_HTML=`<div class="full"><div class="top"><div class="brand"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M20 4C8 3 3 9 6 16c7 4 14-2 14-12ZM4 20 15 9"/></svg>慢一点</div><div class="tools"><button id="fmain" title="返回主界面">主界面</button><button id="fmini" title="折叠">−</button></div></div><div class="state" id="fstate"></div><div class="time" id="ftime" role="timer"></div><div class="bar"><div id="fbar"></div></div><div class="controls"><button id="fstart"></button><button id="freset">重置</button><button id="fswitch">切换</button></div><div class="next" id="fnext"></div><div class="mode" id="fmode"></div></div><div class="minirow"><span id="fmstate"></span><strong id="fmtime"></strong><button id="fmstart"></button><button id="fexpand" title="展开">展开</button></div><div class="message" id="fmessage" role="status"></div>`;
 function renderFloat(){if(!floatWin)return;try{if(floatWin.closed){clearFloat(floatWin);return}const d=floatWin.document,el=id=>d.getElementById(id);if(!el('ftime'))return;d.body.classList.toggle('rest',phase==='rest');d.body.classList.toggle('mini',floatMini);el('fstate').textContent=(phase==='work'?'专注工作':'护眼休息')+(running?'中':' · '+(remaining<duration()?'已暂停':'待开始'));el('ftime').textContent=el('fmtime').textContent=clockText();el('fbar').style.width=pct()+'%';el('fstart').textContent=el('fmstart').textContent=startLabel();el('fswitch').textContent=phase==='work'?'直接休息':'返回工作';el('fnext').textContent=phase==='work'?'下一阶段：护眼休息 '+db.settings.rest+'分钟':'自然眨眼 · 远眺 · 走动';el('fmstate').textContent=(phase==='work'?'工作':'休息')+(running?'中':'');el('fmessage').textContent=$('timerStatus').textContent;el('fmode').textContent=floatKind==='pip'?'桌面置顶 · 今日已休息 '+(db.days[localDay()]?.breaks||0)+' 次':'普通小窗口 · 不保证置顶'}catch(e){clearFloat(floatWin)}}
@@ -409,9 +474,13 @@ async function openDesktopTimer() {
   }
 }
 async function openFloat(){if(desktopPreview)return openDesktopTimer();if(floatWin&&!floatWin.closed){try{floatWin.focus()}catch(e){}return}if(floatOpening)return;floatOpening=true;let w=null,kind='';try{if(window.documentPictureInPicture&&window.isSecureContext){try{w=await window.documentPictureInPicture.requestWindow({width:300,height:222});kind='pip'}catch(e){if(!desktopPreview)$('floatStatus').textContent='置顶画中画不可用，正在尝试普通小窗口。'}}if(!w){w=window.open('','eyeCareTimer','popup,width=300,height=246,resizable=yes');kind='popup'}if(!w)throw Error('popup blocked');floatWin=w;floatKind=kind;floatMini=false;const d=w.document;d.title='慢一点 · 悬浮计时';d.documentElement.lang='zh-CN';d.head.replaceChildren();const meta=d.createElement('meta');meta.name='viewport';meta.content='width=device-width,initial-scale=1';const style=d.createElement('style');style.textContent=FLOAT_CSS;d.head.append(meta,style);d.body.innerHTML=FLOAT_HTML;const el=id=>d.getElementById(id);el('fstart').onclick=el('fmstart').onclick=toggleTimer;el('freset').onclick=resetTimer;el('fswitch').onclick=switchTimer;el('fmini').onclick=()=>setMini(true);el('fexpand').onclick=()=>setMini(false);el('fmain').onclick=()=>{try{window.focus()}catch(e){}showPage('today');w.close()};w.addEventListener('pagehide',()=>clearFloat(w),{once:true});$('openFloat').textContent='↗ 查看浮窗';$('openFloat2').textContent='↗ 查看浮窗';$('floatStatus').textContent=kind==='pip'?'桌面置顶浮窗已打开。':'当前为普通小窗口，不能保证置顶；建议使用最新版 Chrome。';renderFloat()}catch(e){if(w)try{w.close()}catch(_){}clearFloat(w);$('floatStatus').textContent='无法打开浮窗，请允许弹出窗口或使用 Chrome 打开本文件。';showPage('today');alert($('floatStatus').textContent)}finally{floatOpening=false}}
-$('openFloat').onclick=$('openFloat2').onclick=openFloat;window.addEventListener('pagehide',()=>{if(floatWin)try{floatWin.close()}catch(e){}});setInterval(tick,250);setInterval(()=>{if(floatWin&&!running)renderFloat()},1000);document.addEventListener('visibilitychange',tick);
+$('openFloat').onclick=$('openFloat2').onclick=openFloat;window.addEventListener('pagehide',()=>{if(floatWin)try{floatWin.close()}catch(e){}});
 const restoredTimer = desktopPreview ? session.timer : null;
-if (restoredTimer) {
+if (sharedTimer) {
+  applySharedTimer(restoredTimer);
+  setInterval(() => { if (!document.hidden) syncSharedTimer(); }, 500);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) syncSharedTimer(); });
+} else if (restoredTimer) {
   phase = restoredTimer.phase;
   remaining = restoredTimer.remaining;
   deadline = restoredTimer.deadline;
@@ -419,9 +488,14 @@ if (restoredTimer) {
 } else {
   remaining = duration();
 }
-if (running) tick();
-else timerRender();
-if (desktopPreview) {
+if (!sharedTimer) {
+  if (running) tick();
+  else timerRender();
+  setInterval(tick,250);
+  setInterval(()=>{if(floatWin&&!running)renderFloat()},1000);
+  document.addEventListener('visibilitychange',tick);
+}
+if (desktopPreview && !sharedTimer) {
   const snapshot = () => {
     tick();
     return {
@@ -447,7 +521,8 @@ let selectedPage='today';function showPage(page){if(!['today','diary','week','tr
 
 let updateCandidate=null,updateBusy=false;
 const updateMsg=t=>$('updateMessage').textContent=t;
-const desktopUpdates = session?.updatesMode === 'desktop-check';
+const fullDesktopUpdates = session?.updatesMode === 'desktop-full';
+const desktopUpdates = fullDesktopUpdates || session?.updatesMode === 'desktop-check';
 const releaseLink = node('a', '打开 GitHub 发布页');
 if (desktopUpdates) {
   releaseLink.href = session.releasesUrl;
@@ -455,14 +530,49 @@ if (desktopUpdates) {
   releaseLink.rel = 'noopener noreferrer';
   $('updateNotes').before(releaseLink);
   $('updateRepo').readOnly = true;
-  $('updateAuto').closest('label').hidden = true;
-  $('updateConfig').hidden = true;
-  $('updateDialog').querySelector('small').textContent = '检查结果会显示 GitHub 上的最新版本。桌面程序请使用发布页提供的 Windows EXE 更新。';
+  $('updateAuto').closest('label').hidden = !fullDesktopUpdates;
+  $('updateConfig').hidden = !fullDesktopUpdates;
+  $('updateDialog').querySelector('small').textContent = fullDesktopUpdates
+    ? '桌面更新使用已验证签名的完整 Windows 程序，个人记录仍保存在本机。'
+    : '检查结果会显示 GitHub 上的最新版本。桌面程序请使用发布页提供的 Windows EXE 更新。';
+  if (fullDesktopUpdates) $('updateInstall').textContent = '下载并安装';
 }
-async function updateApi(path,body={}){if(!session)throw Error('请先通过启动器打开软件');const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json','X-Slowly-Token':session.token},body:JSON.stringify(body)});const data=await r.json();if(!r.ok)throw Error(data.error||'请求失败');return data}
-function showUpdateInfo(){ $('updateVersion').textContent=desktopUpdates?'桌面练习版基线 '+session.version:'当前版本 '+(session?.version||'2.3.1')+' · '+(managed?'本机服务':'独立网页预览');$('updateRepo').value=session?.repo||'';$('updateAuto').checked=session?.auto??true;$('updateRollback').hidden=desktopUpdates||!session?.previous;for(const id of ['updateConfig','updateCheck'])$(id).disabled=!session;}
+async function updateApi(path, body={}, retry=true) {
+  if (!session) throw Error('请先通过启动器打开软件');
+  const response = await fetch(path, {
+    method:'POST', headers:{'Content-Type':'application/json','X-Slowly-Token':session.token},
+    body:JSON.stringify(body)
+  });
+  const result = await response.json();
+  if (response.status === 403 && result.code === 'session_expired' && retry
+      && typeof refreshLocalSession === 'function' && refreshLocalSession()) {
+    return updateApi(path, body, false);
+  }
+  if (!response.ok) throw Error(result.error || '请求失败');
+  return result;
+}
+function showUpdateInfo(){ $('updateVersion').textContent=(fullDesktopUpdates?'当前桌面版 ':desktopUpdates?'桌面练习版基线 ':'当前版本 ')+(session?.version||'2.3.1')+(desktopUpdates?'':' · '+(managed?'本机服务':'独立网页预览'));$('updateRepo').value=session?.repo||'';$('updateAuto').checked=session?.auto??true;$('updateRollback').hidden=desktopUpdates||!session?.previous;for(const id of ['updateConfig','updateCheck'])$(id).disabled=!session;}
 function updateLock(v){updateBusy=v;for(const id of ['updateConfig','updateCheck','updateInstall','updateRollback','updateRepo','updateAuto'])$(id).disabled=v||!session;}
-$('updateOpen').onclick=()=>{if(!updateBusy)showUpdateInfo();$('updateDialog').showModal();if(!session)updateMsg('独立网页无法安装更新。请解压后双击启动程序。')};$('updateClose').onclick=()=>$('updateDialog').close();
+function renderRelease(result) {
+  updateMsg(result.message);
+  updateCandidate = result.available ? result.version : null;
+  $('updateInstall').hidden = !updateCandidate || (desktopUpdates && !fullDesktopUpdates);
+  $('updateNotes').textContent = result.notes || '';
+  if (desktopUpdates) releaseLink.href = result.releaseUrl || session.releasesUrl;
+  $('updateOpen').textContent = result.available ? '软件更新 · 有新版' : '软件更新';
+}
+$('updateOpen').onclick=async()=>{
+  if(!updateBusy)showUpdateInfo();
+  $('updateDialog').showModal();
+  if(!session)updateMsg('独立网页无法安装更新。请解压后双击启动程序。');
+  if(fullDesktopUpdates && !updateBusy && !updateCandidate){
+    try {
+      const response=await fetch('/api/state');
+      const current=await response.json();
+      if(!updateBusy && response.ok && current.desktopUpdate)renderRelease(current.desktopUpdate);
+    } catch(error) { /* The main view remains usable offline. */ }
+  }
+};$('updateClose').onclick=()=>$('updateDialog').close();
 $('updateConfig').onclick=async()=>{if(updateBusy)return;const repo=$('updateRepo').value.trim();if(repo!==session.repo&&!confirm('仅信任本人或可信维护者的公开仓库。确认保存此更新来源？'))return;updateLock(true);try{Object.assign(session,await updateApi('/api/config',{repo,auto:$('updateAuto').checked}));updateCandidate=null;$('updateInstall').hidden=true;$('updateNotes').textContent='';$('updateOpen').textContent='软件更新';updateMsg('设置已保存');showUpdateInfo()}catch(e){updateMsg(e.message)}finally{updateLock(false)}};
 async function checkUpdate() {
   if (updateBusy || !session) return;
@@ -473,17 +583,7 @@ async function checkUpdate() {
   $('updateOpen').textContent = '软件更新';
   updateMsg('正在检查 GitHub 正式版本…');
   try {
-    const result = await updateApi('/api/check');
-    updateMsg(result.message);
-    if (desktopUpdates) {
-      releaseLink.href = result.releaseUrl || session.releasesUrl;
-      $('updateNotes').textContent = result.notes || '';
-    } else if (result.available) {
-      updateCandidate = result.version;
-      $('updateInstall').hidden = false;
-      $('updateNotes').textContent = result.notes || '无更新说明';
-    }
-    if (result.available) $('updateOpen').textContent = '软件更新 · 有新版';
+    renderRelease(await updateApi('/api/check'));
   } catch (error) {
     const detail = String(error.message || '未知错误').trim().replace(/[。！？.!?]+$/u, '');
     updateMsg('检查失败：' + detail + '。' + (desktopUpdates ? '' : '可继续离线使用。'));
@@ -492,7 +592,28 @@ async function checkUpdate() {
   }
 }
 $('updateCheck').onclick=()=>checkUpdate();
-async function applyUpdate(rollback=false){if(updateBusy||!session)return;if(running){updateMsg('计时正在运行，请暂停或完成后再更新。');return}if(saveFailed){updateMsg('当前数据未保存，请导出备份并处理保存失败后再更新。');return}if(!confirm(rollback?'回退程序版本？健康记录保持当前内容。':'安装已检测到的正式版本？将备份数据并重新加载页面。'))return;updateLock(true);updateMsg('正在处理，请勿关闭启动器…');try{await updateApi(rollback?'/api/rollback':'/api/install',rollback?{}:{version:updateCandidate});location.reload()}catch(e){updateMsg('操作失败：'+e.message+'。旧版仍可继续使用。');updateLock(false)}}
+async function applyUpdate(rollback=false){
+  if(updateBusy||!session||(!rollback&&!updateCandidate))return;
+  if(!fullDesktopUpdates&&running){updateMsg('计时正在运行，请暂停或完成后再更新。');return;}
+  if(saveFailed){updateMsg('当前数据未保存，请导出备份并处理保存失败后再更新。');return;}
+  const prompt=fullDesktopUpdates ? `下载并安装 Windows 桌面版 ${updateCandidate}？程序将重新启动。`
+    : rollback?'回退程序版本？健康记录保持当前内容。':'安装已检测到的正式版本？将备份数据并重新加载页面。';
+  if(!confirm(prompt))return;
+  updateLock(true);
+  updateMsg(fullDesktopUpdates?'正在下载并验证完整更新包…':'正在处理，请勿关闭启动器…');
+  try{
+    const bridge=window.pywebview?.api;
+    if(fullDesktopUpdates){
+      if(!bridge?.apply_desktop_update)throw Error('请在 Windows 桌面程序中安装');
+      await updateApi('/api/desktop-install',{version:updateCandidate});
+      updateMsg('更新包验证完成，正在重启…');
+      await bridge.apply_desktop_update();
+    } else {
+      await updateApi(rollback?'/api/rollback':'/api/install',rollback?{}:{version:updateCandidate});
+      location.reload();
+    }
+  } catch(e){updateMsg('操作失败：'+e.message+'。旧版仍可继续使用。');updateLock(false);}
+}
 $('updateInstall').onclick=()=>applyUpdate();$('updateRollback').onclick=()=>applyUpdate(true);showUpdateInfo();if(!desktopPreview&&session?.auto&&session.repo)checkUpdate();
 window.addEventListener('beforeunload',e=>{if(saveFailed){e.preventDefault();e.returnValue=''}});
 </script></body></html>
