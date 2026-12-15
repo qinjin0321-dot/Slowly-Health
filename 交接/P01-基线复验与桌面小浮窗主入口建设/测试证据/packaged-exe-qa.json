@@ -1,0 +1,56 @@
+{
+  "status": "pass",
+  "executable": "dist/P01/SlowlyHealth.exe",
+  "sha256": "cd664b384cb344d22fa1c7bd08f8ac6523d4278e787c786438f21e96b2dc6404",
+  "profile": "isolated synthetic profile under %TEMP%",
+  "started": "2026-12-15T08:01:15.284Z",
+  "methods": [
+    "isolated Windows EXE processes",
+    "test-only loopback WebView2 CDP",
+    "read-only native HWND visibility"
+  ],
+  "limits": "Screenshots show WebView content. Native focus and physical display behavior require separate evidence.",
+  "checks": [
+    {
+      "name": "Cold start creates only the collapsed float",
+      "result": "pass",
+      "clock": "30:00"
+    },
+    {
+      "name": "Expand, start and open workbench synchronized with the float",
+      "result": "pass",
+      "float": "29:59",
+      "workbench": "29:58"
+    },
+    {
+      "name": "Manual official update check or offline response",
+      "result": "pass",
+      "message": "GitHub 最新发布为 2.3.1，该发布尚无可验证的完整 Windows 更新包。",
+      "version": "当前桌面版 2.4.0",
+      "installHidden": true
+    },
+    {
+      "name": "Second executable wakes the original float after hiding it",
+      "result": "pass",
+      "target": "C0A0CC6C3799E64B79F256B29148C607",
+      "handle": "19073864"
+    },
+    {
+      "name": "Explicit exit closes the application with a saved paused timer",
+      "result": "pass",
+      "clock": "29:39"
+    },
+    {
+      "name": "Reopen retains the exact paused countdown",
+      "result": "pass",
+      "clock": "29:39"
+    }
+  ],
+  "screenshots": [
+    "截图/01-collapsed-float.png",
+    "截图/02-expanded-float.png",
+    "截图/03-workbench.png",
+    "截图/04-update-dialog.png"
+  ],
+  "finished": "2026-12-15T08:01:55.438Z"
+}

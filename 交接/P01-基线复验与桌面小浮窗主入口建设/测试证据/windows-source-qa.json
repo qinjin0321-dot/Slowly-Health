@@ -1,0 +1,36 @@
+{
+  "profile": "new temporary fixture",
+  "checks": [
+    "Cold start shows only a passive, topmost float with a real tray icon; detached monitor coordinates restored onscreen.",
+    "Float drag DOM events moved the real native form and persisted the new coordinates.",
+    "Expanded controls open the workbench, share timer state, and keep counting after workbench close.",
+    "The native tray menu restores the hidden float. A second process wakes the same window without another timer.",
+    "Synthetic lock/suspend pauses without credit. A hidden complete rest is credited exactly once.",
+    "Explicit exit closed both views and saved placement."
+  ],
+  "screenshots": {
+    "浮窗-折叠.png": [
+      306,
+      72
+    ],
+    "浮窗-展开.png": [
+      492,
+      390
+    ],
+    "主工作台.png": [
+      1689,
+      1050
+    ]
+  },
+  "foreground": {
+    "before_present": true,
+    "float_activated": false,
+    "previous_retained": true
+  },
+  "dpi": 144,
+  "screens": 1,
+  "saved_position": [
+    180,
+    150
+  ]
+}

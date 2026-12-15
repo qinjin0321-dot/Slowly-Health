@@ -1,0 +1,49 @@
+test_desktop_release_check_keeps_official_link_after_certificate_error (test_desktop.DesktopTests) ... ok
+test_desktop_release_check_reads_official_page_when_api_is_limited (test_desktop.DesktopTests) ... ok
+test_desktop_release_check_requires_an_official_hashed_package (test_desktop.DesktopTests) ... ok
+test_excludes_a_second_instance_until_the_first_exits (test_desktop.DesktopTests) ... ok
+test_loads_bundled_page_and_checks_official_releases_only (test_desktop.DesktopTests) ... ok
+test_saves_in_desktop_directory_and_restores_after_restart (test_desktop.DesktopTests) ... ok
+test_desktop_api_configures_checks_and_stages_complete_assets (test_desktop_update.FullDesktopUpdateTests) ... ok
+test_exact_official_assets_and_pinned_key_required (test_desktop_update.FullDesktopUpdateTests) ... ok
+test_install_and_failed_start_rollback_preserve_data (test_desktop_update.FullDesktopUpdateTests) ... ok
+test_valid_hash_without_valid_signature_is_rejected_before_exe_download (test_desktop_update.FullDesktopUpdateTests) ... ok
+test_windows_process_signals_health_or_leaves_old_exe_on_disk (test_desktop_update.FullDesktopUpdateTests) ... ok
+test_worker_revalidates_signed_payload_against_tampering (test_desktop_update.FullDesktopUpdateTests) ... ok
+test_local_api (test_http.HttpTests) ... ok
+test_corrupt_download (test_launcher.UpdateTests) ... ok
+test_import_backup (test_launcher.UpdateTests) ... ok
+test_invalid_repo (test_launcher.UpdateTests) ... ok
+test_invalid_version (test_launcher.UpdateTests) ... ok
+test_network_failure_keeps_data (test_launcher.UpdateTests) ... ok
+test_no_digest (test_launcher.UpdateTests) ... ok
+test_persistence_and_conflict (test_launcher.UpdateTests) ... ok
+test_reject_prerelease (test_launcher.UpdateTests) ... ok
+test_reject_wrong_download_source (test_launcher.UpdateTests) ... ok
+test_same_version (test_launcher.UpdateTests) ... ok
+test_unconfigured (test_launcher.UpdateTests) ... ok
+test_upgrade_rollback_keeps_data (test_launcher.UpdateTests) ... ok
+test_active_duration_change_resets_timer_without_a_checkin (test_shared_timer.SharedTimerTests) ... ok
+test_automatic_rest_preserves_an_edit_based_on_previous_revision (test_shared_timer.SharedTimerTests) ... ok
+test_background_worker_completes_rest_without_any_consumer (test_shared_timer.SharedTimerTests) ... ok
+test_complete_rest_commits_once_even_after_failure_or_reopen (test_shared_timer.SharedTimerTests) ... ok
+test_graceful_and_abnormal_exit_do_not_count_downtime (test_shared_timer.SharedTimerTests) ... ok
+test_json_charset_and_same_profile_session_recovery_contract (test_shared_timer.SharedTimerTests) ... ok
+test_lock_suspend_pause_and_skip_cannot_credit_an_incomplete_rest (test_shared_timer.SharedTimerTests) ... ok
+test_shared_state_is_authoritative_and_stale_toggle_is_ignored (test_shared_timer.SharedTimerTests) ... ok
+test_unobserved_overdue_timer_does_not_infer_rest_credit (test_shared_timer.SharedTimerTests) ... ok
+test_wall_clock_rollback_does_not_restore_elapsed_time (test_shared_timer.SharedTimerTests) ... ok
+test_completion_and_check_in_share_one_write (test_timer.TimerPersistenceTests) ... ok
+test_desktop_preview_timer_envelope_remains_readable (test_timer.TimerPersistenceTests) ... ok
+test_invalid_snapshot_does_not_replace_saved_timer (test_timer.TimerPersistenceTests) ... ok
+test_closing_workbench_and_hiding_float_do_not_stop_service (test_timer_float.NativeTimerFloatTests) ... ok
+test_exit_closes_both_windows_and_persists_position (test_timer_float.NativeTimerFloatTests) ... ok
+test_no_tray_means_float_cannot_be_hidden (test_timer_float.NativeTimerFloatTests) ... ok
+test_only_the_passive_collapsed_float_opens_and_controls_the_shared_service (test_timer_float.NativeTimerFloatTests) ... ok
+test_position_survives_monitor_removal_and_high_dpi_size (test_timer_float.NativeTimerFloatTests) ... ok
+test_wake_signal_reaches_existing_profile_and_not_other_profile (test_timer_float.NativeTimerFloatTests) ... ok
+
+----------------------------------------------------------------------
+Ran 44 tests in 17.622s
+
+OK

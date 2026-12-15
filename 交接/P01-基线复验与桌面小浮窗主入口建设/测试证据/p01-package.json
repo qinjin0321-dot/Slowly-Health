@@ -1,0 +1,16 @@
+{
+  "artifact": "dist/P01/SlowlyHealth.exe",
+  "bytes": 10370402,
+  "sha256": "cd664b384cb344d22fa1c7bd08f8ac6523d4278e787c786438f21e96b2dc6404",
+  "verified": [
+    "app/index.html",
+    "app/timer-float.html",
+    "certifi/cacert.pem",
+    "launcher",
+    "timer_service",
+    "desktop_update",
+    "desktop_windows",
+    "windows_shell"
+  ],
+  "previous_artifact_sha256": "59dc382c61d4fdb6c136953064ce6fe994be5f0f03ce8c541b9428576869c4ec"
+}
