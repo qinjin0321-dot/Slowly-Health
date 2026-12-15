@@ -1,5 +1,41 @@
 # 慢一点 · 健康习惯 V2.3.1（试用版，正式更新渠道）
 
+## Windows 桌面练习版
+
+双击 `dist\SlowlyHealth.exe` 打开独立窗口。需要 Windows 的 Microsoft Edge WebView2 Runtime。
+应用记录保存在 `%LOCALAPPDATA%\SlowlyHealthDesktop\data\health.json`。在「历史与备份」可导入和导出 JSON。
+练习版首次打开时使用空白记录。窗口关闭会结束本次计时，已保存的记录会在下次打开时恢复。
+
+在项目根目录打开 PowerShell。本机已准备好开发环境，可以直接使用。
+
+```powershell
+$desktopPython = Join-Path $env:LOCALAPPDATA 'SlowlyHealthDesktopDev\venv\Scripts\python.exe'
+```
+
+在另一台开发电脑上，先创建虚拟环境并安装依赖。
+
+```powershell
+py -3 -m venv .venv
+$desktopPython = (Resolve-Path .\.venv\Scripts\python.exe).Path
+& $desktopPython -m pip install -r desktop-requirements.txt
+```
+
+修改代码后，用临时数据目录启动预览。
+
+```powershell
+& $desktopPython desktop.py --data-dir "$env:TEMP\SlowlyHealthSandbox"
+```
+
+关闭预览窗口后，可以运行回归测试和重新打包。
+
+```powershell
+& $desktopPython -m unittest discover -s tests -v
+.\build-desktop.ps1 -Python $desktopPython
+```
+
+`desktop.py` 管理窗口、单实例锁和本机服务，`launcher.py` 读写记录，`app/index.html` 提供界面。
+以下是 V2.3.1 网页版使用说明。
+
 基于实际 V2.2 悬浮窗 HTML 改造。保留每日打卡、自定义习惯、身体记录、周历、趋势、工间计时及浮窗。新增固定启动入口、本地独立记录、GitHub Releases 更新与回退。
 
 ## 1. 先使用（无需 GitHub 账号）

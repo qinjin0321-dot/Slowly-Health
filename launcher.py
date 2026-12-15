@@ -42,12 +42,27 @@ def read_remote(url, max_bytes=LIMIT):
         return raw
 
 class State:
-    def __init__(self,root=ROOT,verify=True):
-        self.root=root; self.base=root/'app'/'index.html'; self.runtime=root/'runtime'; self.data=root/'data'/'health.json'; self.backups=root/'backup'; self.config=root/'config.local.json'; self.pointer=self.runtime/'active.json'; self.lock=threading.RLock(); self.update_lock=threading.RLock(); self.token=secrets.token_urlsafe(32); self.candidate=None
-        self.base_version=html_version(self.base.read_bytes())
-        self.settings=load(self.config,{'repo':'qinjin0321-dot/Slowly-Health','auto':True})
-        self.active=load(self.pointer,{'current':self.base_version,'previous':None})
-        self.record=load(self.data,{'revision':0,'data':None})
+    def __init__(self, root=ROOT, verify=True, *, local_root=None, updates_enabled=True):
+        local_root = root if local_root is None else Path(local_root)
+        self.root = root
+        self.base = root / 'app' / 'index.html'
+        self.runtime = local_root / 'runtime'
+        self.data = local_root / 'data' / 'health.json'
+        self.backups = local_root / 'backup'
+        self.config = local_root / 'config.local.json'
+        self.pointer = self.runtime / 'active.json'
+        self.lock = threading.RLock()
+        self.update_lock = threading.RLock()
+        self.token = secrets.token_urlsafe(32)
+        self.candidate = None
+        self.updates_enabled = updates_enabled
+        self.base_version = html_version(self.base.read_bytes())
+        self.active = {'current': self.base_version, 'previous': None}
+        self.settings = {'repo': '', 'auto': False}
+        if self.updates_enabled:
+            self.settings = load(self.config, {'repo': 'qinjin0321-dot/Slowly-Health', 'auto': True})
+            self.active = load(self.pointer, self.active)
+        self.record = load(self.data, {'revision': 0, 'data': None})
         if not isinstance(self.record,dict) or not isinstance(self.record.get('revision'),int): raise ValueError('数据文件异常，请从备份恢复')
         if verify: self.page()  # fail loudly, never silently overwrite damaged data
     def path(self,v):
@@ -56,7 +71,16 @@ class State:
         raw=self.path(self.active['current']).read_bytes()
         if html_version(raw)!=self.active['current']: raise ValueError('当前程序版本校验失败')
         return raw
-    def info(self): return {'version':self.active['current'],'previous':self.active.get('previous'),'repo':self.settings.get('repo',''),'auto':bool(self.settings.get('auto',True))}
+    def info(self):
+        details = {
+            'version': self.active['current'],
+            'previous': self.active.get('previous'),
+            'repo': self.settings.get('repo', ''),
+            'auto': bool(self.settings.get('auto', True)),
+        }
+        if not self.updates_enabled:
+            details['updatesEnabled'] = False
+        return details
     def backup(self,reason):
         if self.data.exists():
             name=dt.datetime.now().strftime('%Y%m%d-%H%M%S-%f')+'-'+reason+'.json'; atomic(self.backups/name,self.data.read_bytes())
@@ -127,6 +151,8 @@ class Handler(BaseHTTPRequestHandler):
             with (s.lock if self.path=='/api/save' else s.update_lock):
                 fn={'/api/save':lambda:s.save(p),'/api/config':lambda:s.configure(p),'/api/check':s.check,'/api/install':lambda:s.install(p.get('version')),'/api/rollback':lambda:self.rollback_locked(s)}.get(self.path)
                 if not fn: return self.send(404,{'error':'未找到'})
+                if self.path != '/api/save' and not s.updates_enabled:
+                    return self.send(403, {'error': '本地桌面预览已停用软件更新'})
                 result=fn()
             self.send(200,result)
         except Exception as e: self.send(400,{'error':str(e)})
