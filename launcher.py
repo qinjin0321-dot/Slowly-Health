@@ -1,0 +1,147 @@
+"""Slowly Health local server. Python 3.9+, standard library only."""
+import argparse, datetime as dt, hashlib, json, os, re, secrets, sys, threading, urllib.request, urllib.parse, webbrowser
+from pathlib import Path
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+ROOT = Path(__file__).resolve().parent
+BASE = ROOT/'app'/'index.html'
+VERSION = re.compile(r'\d+\.\d+\.\d+\Z')
+REPO = re.compile(r'[A-Za-z0-9-]+/[A-Za-z0-9_.-]+\Z')
+LIMIT = 8*1024*1024
+ASSET = 'slowly-health.html'
+CONTRACT = '<meta name="slowly-contract" content="1">'
+
+def ver(s):
+    if not isinstance(s,str) or not VERSION.fullmatch(s): raise ValueError('版本号不正确')
+    return tuple(map(int,s.split('.')))
+
+def html_version(raw):
+    s=raw.decode('utf-8'); m=re.search(r'<meta name="slowly-version" content="([0-9.]+)">',s)
+    if not m or CONTRACT not in s: raise ValueError('更新包不是兼容的慢一点网页')
+    ver(m[1]); return m[1]
+
+def atomic(path, raw):
+    path.parent.mkdir(parents=True,exist_ok=True)
+    tmp=path.with_name(path.name+'.'+secrets.token_hex(6)+'.tmp')
+    try:
+        with tmp.open('wb') as f: f.write(raw); f.flush(); os.fsync(f.fileno())
+        os.replace(tmp,path)
+    finally:
+        if tmp.exists(): tmp.unlink()
+
+def dump(path, obj): atomic(path,json.dumps(obj,ensure_ascii=False,indent=2,allow_nan=False).encode())
+def load(path,default): return json.loads(path.read_text('utf-8')) if path.exists() else default
+
+def read_remote(url, max_bytes=LIMIT):
+    req=urllib.request.Request(url,headers={'User-Agent':'Slowly-Health-Updater/1','Accept':'application/vnd.github+json' if 'api.github.com/' in url else 'application/octet-stream'})
+    with urllib.request.urlopen(req,timeout=20) as res:
+        dest=urllib.parse.urlsplit(res.geturl())
+        if dest.scheme!='https' or dest.hostname not in {'api.github.com','github.com','release-assets.githubusercontent.com','objects.githubusercontent.com'}: raise ValueError('拒绝非 GitHub 下载地址')
+        raw=res.read(max_bytes+1)
+        if len(raw)>max_bytes: raise ValueError('下载文件超过大小限制')
+        return raw
+
+class State:
+    def __init__(self,root=ROOT,verify=True):
+        self.root=root; self.base=root/'app'/'index.html'; self.runtime=root/'runtime'; self.data=root/'data'/'health.json'; self.backups=root/'backup'; self.config=root/'config.local.json'; self.pointer=self.runtime/'active.json'; self.lock=threading.RLock(); self.update_lock=threading.RLock(); self.token=secrets.token_urlsafe(32); self.candidate=None
+        self.base_version=html_version(self.base.read_bytes())
+        self.settings=load(self.config,{'repo':'qinjin0321-dot/Slowly-Health','auto':True})
+        self.active=load(self.pointer,{'current':self.base_version,'previous':None})
+        self.record=load(self.data,{'revision':0,'data':None})
+        if not isinstance(self.record,dict) or not isinstance(self.record.get('revision'),int): raise ValueError('数据文件异常，请从备份恢复')
+        if verify: self.page()  # fail loudly, never silently overwrite damaged data
+    def path(self,v):
+        ver(v); return self.base if v==self.base_version else self.runtime/'versions'/v/'index.html'
+    def page(self):
+        raw=self.path(self.active['current']).read_bytes()
+        if html_version(raw)!=self.active['current']: raise ValueError('当前程序版本校验失败')
+        return raw
+    def info(self): return {'version':self.active['current'],'previous':self.active.get('previous'),'repo':self.settings.get('repo',''),'auto':bool(self.settings.get('auto',True))}
+    def backup(self,reason):
+        if self.data.exists():
+            name=dt.datetime.now().strftime('%Y%m%d-%H%M%S-%f')+'-'+reason+'.json'; atomic(self.backups/name,self.data.read_bytes())
+    def save(self,payload):
+        if payload.get('revision')!=self.record['revision']: raise ValueError('记录已在其他页面修改，请先导出当前记录，再刷新页面')
+        data=payload.get('data')
+        if not isinstance(data,dict) or not isinstance(data.get('days'),dict) or not isinstance(data.get('habits'),list) or not isinstance(data.get('settings'),dict): raise ValueError('数据格式不正确')
+        if payload.get('import') or (self.data.exists() and dt.date.fromtimestamp(self.data.stat().st_mtime)!=dt.date.today()): self.backup('import' if payload.get('import') else 'daily')
+        rec={'revision':self.record['revision']+1,'data':data}; dump(self.data,rec); self.record=rec; return {'revision':rec['revision']}
+    def configure(self,payload):
+        repo=str(payload.get('repo','')).strip()
+        if repo and (not REPO.fullmatch(repo) or repo.split('/')[1] in {'.','..'}): raise ValueError('请输入 GitHub 用户名/仓库名（公开仓库）')
+        obj={'repo':repo,'auto':bool(payload.get('auto'))}; dump(self.config,obj); self.settings=obj; self.candidate=None; return self.info()
+    def check(self):
+        repo=self.settings.get('repo','')
+        if not repo: return {'available':False,'message':'尚未配置 GitHub 仓库；本地使用不受影响。'}
+        if not REPO.fullmatch(repo): raise ValueError('仓库配置无效')
+        rel=json.loads(read_remote('https://api.github.com/repos/'+repo+'/releases/latest',2*1024*1024))
+        tag=rel['tag_name']; v=tag.removeprefix('v'); ver(v)
+        if rel.get('draft') or rel.get('prerelease'): raise ValueError('拒绝非正式版')
+        if ver(v)<=ver(self.active['current']): self.candidate=None; return {'available':False,'message':'当前已是最新版本或更高版本。'}
+        assets=[a for a in rel.get('assets',[]) if a.get('name')==ASSET and a.get('state')=='uploaded']
+        if len(assets)!=1: raise ValueError('正式版本缺少唯一的 '+ASSET+' 发布附件')
+        a=assets[0]; digest=a.get('digest') or ''; url='https://github.com/'+repo+'/releases/download/'+tag+'/'+ASSET
+        if a.get('browser_download_url','').lower()!=url.lower() or not re.fullmatch('sha256:[a-fA-F0-9]{64}',digest) or not 0<a.get('size',0)<=LIMIT: raise ValueError('发布附件来源、大小或 SHA-256 信息不完整')
+        self.candidate={'version':v,'url':url,'digest':digest.split(':')[1].lower(),'size':a['size'],'notes':str(rel.get('body') or '')[:4000]}
+        return {'available':True,'version':v,'notes':self.candidate['notes'],'message':'发现正式版本 '+v}
+    def install(self,v):
+        c=self.candidate
+        if not c or c['version']!=v or ver(v)<=ver(self.active['current']): raise ValueError('请重新检查更新')
+        raw=read_remote(c['url']);
+        if len(raw)!=c['size'] or hashlib.sha256(raw).hexdigest()!=c['digest'] or html_version(raw)!=v: raise ValueError('更新校验失败，旧版未改动')
+        with self.lock:
+            self.backup('before-update'); atomic(self.path(v),raw)
+            pointer={'current':v,'previous':self.active['current']}; dump(self.pointer,pointer); self.active=pointer; self.candidate=None; return self.info()
+    def rollback(self):
+        v=self.active.get('previous')
+        if not v: raise ValueError('没有可回退的版本')
+        if html_version(self.path(v).read_bytes())!=v: raise ValueError('旧版文件异常')
+        self.backup('before-rollback'); pointer={'current':v,'previous':self.active['current']}; dump(self.pointer,pointer); self.active=pointer; self.candidate=None; return self.info()
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self,*args): pass
+    def send(self,status,data,ctype='application/json; charset=utf-8'):
+        raw=data if isinstance(data,bytes) else json.dumps(data,ensure_ascii=False).encode()
+        self.send_response(status); self.send_header('Content-Type',ctype); self.send_header('Content-Length',str(len(raw))); self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff'); self.send_header('X-Frame-Options','DENY'); self.send_header('Referrer-Policy','no-referrer'); self.send_header('Content-Security-Policy',"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'"); self.end_headers(); self.wfile.write(raw)
+    def trusted(self):
+        return self.headers.get('Host')==self.server.host and self.headers.get('Sec-Fetch-Site','') not in ('cross-site','same-site') and (not self.headers.get('Origin') or self.headers.get('Origin')=='http://'+self.server.host)
+    def do_GET(self):
+        if not self.trusted(): return self.send(403,{'error':'仅允许本机访问'})
+        try:
+            with self.server.state.lock:
+                s=self.server.state
+                if self.path in ('/','/index.html'): return self.send(200,s.page(),'text/html; charset=utf-8')
+                if self.path=='/api/state': return self.send(200,{**s.record,'token':s.token,**s.info()})
+            self.send(404,{'error':'未找到'})
+        except Exception as e: self.send(500,{'error':str(e)})
+    def rollback_locked(self,s):
+        with s.lock: return s.rollback()
+    def do_POST(self):
+        s=self.server.state
+        if not self.trusted() or self.headers.get('X-Slowly-Token')!=s.token or self.headers.get('Content-Type')!='application/json': return self.send(403,{'error':'请求未授权'})
+        try:
+            size=int(self.headers.get('Content-Length','0'))
+            if not 0<size<=LIMIT: raise ValueError('请求大小不正确')
+            p=json.loads(self.rfile.read(size));
+            if not isinstance(p,dict): raise ValueError('请求格式不正确')
+            with (s.lock if self.path=='/api/save' else s.update_lock):
+                fn={'/api/save':lambda:s.save(p),'/api/config':lambda:s.configure(p),'/api/check':s.check,'/api/install':lambda:s.install(p.get('version')),'/api/rollback':lambda:self.rollback_locked(s)}.get(self.path)
+                if not fn: return self.send(404,{'error':'未找到'})
+                result=fn()
+            self.send(200,result)
+        except Exception as e: self.send(400,{'error':str(e)})
+
+def main():
+    parser=argparse.ArgumentParser(); parser.add_argument('--port',type=int,default=8765); parser.add_argument('--no-browser',action='store_true'); parser.add_argument('--rollback',action='store_true'); a=parser.parse_args()
+    try:
+        server=ThreadingHTTPServer(('127.0.0.1',a.port),Handler); s=State(verify=not a.rollback); server.state=s; server.host=f'127.0.0.1:{server.server_port}'
+        if a.rollback:
+            print('已回退至',s.rollback()['version']); server.server_close(); return 0
+    except Exception as e: print('无法启动：',e); return 1
+    url='http://'+server.host+'/'; print('慢一点正在运行：'+url+'\n请保持此窗口打开；关闭窗口后服务停止。',flush=True)
+    if not a.no_browser: webbrowser.open(url)
+    try: server.serve_forever()
+    except KeyboardInterrupt: pass
+    finally: server.server_close()
+    return 0
+if __name__=='__main__': sys.exit(main())
