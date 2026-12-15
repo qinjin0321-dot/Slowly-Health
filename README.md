@@ -28,11 +28,11 @@ $desktopPython = (Resolve-Path .\.venv\Scripts\python.exe).Path
 pwsh -NoProfile -File .\Preview-P01.ps1 -Python $desktopPython
 ```
 
-通过托盘退出预览后，可以运行回归测试和打包 P01。构建写入 `dist\P01\SlowlyHealth.exe`。
+通过托盘退出预览后，可以运行回归测试和打包 P01 验收修订 2。构建写入 `dist\P01\rev2\SlowlyHealth.exe`。
 
 ```powershell
 & $desktopPython -m unittest discover -s tests -v
-.\build-desktop.ps1 -Python $desktopPython
+.\build-desktop.ps1 -Python $desktopPython -DistPath 'dist\P01\rev2' -WorkPath 'build\P01-rev2'
 ```
 
 `desktop.py` 管理单实例和本机服务生命周期。`desktop_windows.py` 和 `windows_shell.py` 管理桌面窗口与托盘。`timer_service.py` 持有共享计时状态，`launcher.py` 读写记录，`desktop_update.py` 管理桌面更新。

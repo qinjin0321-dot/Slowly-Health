@@ -1,8 +1,8 @@
 @echo off
 setlocal
-set "P01_EXE=%~dp0..\dist\P01\SlowlyHealth.exe"
+set "P01_EXE=%~dp0..\dist\P01\rev2\SlowlyHealth.exe"
 if not exist "%P01_EXE%" (
-    echo P01 build is missing: dist\P01\SlowlyHealth.exe 1>&2
+    echo P01 acceptance revision 2 is missing: dist\P01\rev2\SlowlyHealth.exe 1>&2
     pause
     exit /b 1
 )
