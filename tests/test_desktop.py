@@ -4,12 +4,14 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from urllib.error import HTTPError
+from ssl import SSLCertVerificationError
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
+from unittest.mock import patch
 
 from desktop import AlreadyRunning, serve_local, single_instance
-from launcher import BASE
+from launcher import BASE, OFFICIAL_RELEASES, OFFICIAL_REPO
 
 
 class DesktopTests(unittest.TestCase):
@@ -35,7 +37,7 @@ class DesktopTests(unittest.TestCase):
         )
         return self.opener.open(request, timeout=5)
 
-    def test_loads_bundled_page_and_blocks_updates(self):
+    def test_loads_bundled_page_and_checks_official_releases_only(self):
         runtime = self.data_dir / 'runtime'
         runtime.mkdir(parents=True)
         (runtime / 'active.json').write_text('{"current":"99.0.0"}', encoding='utf-8')
@@ -49,9 +51,19 @@ class DesktopTests(unittest.TestCase):
 
             state = self.get_state(url)
             self.assertFalse(state['updatesEnabled'])
+            self.assertEqual(state['updatesMode'], 'desktop-check')
             self.assertFalse(state['auto'])
-            self.assertEqual(state['repo'], '')
-            for endpoint in ('config', 'check', 'install', 'rollback'):
+            self.assertEqual(state['repo'], OFFICIAL_REPO)
+            self.assertEqual(state['releasesUrl'], OFFICIAL_RELEASES)
+            web_release = {'tag_name': 'v9.0.0', 'assets': [{'name': 'slowly-health.html', 'state': 'uploaded'}]}
+            with patch('launcher.read_remote', return_value=json.dumps(web_release).encode()) as fetch:
+                with self.post(url, 'check', state['token'], {}) as response:
+                    result = json.load(response)
+                self.assertFalse(result['available'])
+                self.assertEqual(result['version'], '9.0.0')
+                self.assertEqual(result['releaseUrl'], OFFICIAL_RELEASES + '/tag/v9.0.0')
+                fetch.assert_called_once_with(f'https://api.github.com/repos/{OFFICIAL_REPO}/releases/latest', 2*1024*1024)
+            for endpoint in ('config', 'install', 'rollback'):
                 with self.subTest(endpoint=endpoint):
                     with self.assertRaises(HTTPError) as raised:
                         self.post(url, endpoint, state['token'], {})
@@ -59,6 +71,32 @@ class DesktopTests(unittest.TestCase):
                         self.assertEqual(error.code, 403)
 
         self.assertEqual(config.read_text(encoding='utf-8'), config_contents)
+
+    def test_desktop_release_check_requires_an_official_hashed_package(self):
+        package_url = OFFICIAL_RELEASES + '/download/v9.0.0/SlowlyHealth.exe'
+        package = {'name': 'SlowlyHealth.exe', 'state': 'uploaded', 'digest': 'sha256:' + 'a'*64}
+        with serve_local(self.data_dir) as url:
+            state = self.get_state(url)
+            for asset_url, available in ((package_url, True), ('https://example.com/SlowlyHealth.exe', False)):
+                with self.subTest(asset_url=asset_url):
+                    release = {'tag_name': 'v9.0.0', 'assets': [{**package, 'browser_download_url': asset_url}]}
+                    with patch('launcher.read_remote', return_value=json.dumps(release).encode()):
+                        with self.post(url, 'check', state['token'], {}) as response:
+                            result = json.load(response)
+                    self.assertEqual(result['available'], available)
+                    self.assertEqual(result['releaseUrl'], OFFICIAL_RELEASES + '/tag/v9.0.0')
+
+    def test_desktop_release_check_keeps_official_link_after_certificate_error(self):
+        with serve_local(self.data_dir) as url:
+            state = self.get_state(url)
+            untrusted = URLError(SSLCertVerificationError('cannot verify GitHub certificate'))
+            with patch('launcher.read_remote', side_effect=untrusted):
+                with self.assertRaises(HTTPError) as raised:
+                    self.post(url, 'check', state['token'], {})
+                with raised.exception as error:
+                    self.assertEqual(error.code, 400)
+                    self.assertIn('HTTPS 证书', json.load(error)['error'])
+            self.assertEqual(self.get_state(url)['releasesUrl'], OFFICIAL_RELEASES)
 
     def test_saves_in_desktop_directory_and_restores_after_restart(self):
         data = {'days': {}, 'habits': [{'id': 'test-habit'}], 'settings': {}}

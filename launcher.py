@@ -2,6 +2,8 @@
 import argparse, datetime as dt, hashlib, json, os, re, secrets, sys, threading, urllib.request, urllib.parse, webbrowser
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from ssl import SSLCertVerificationError
+from urllib.error import HTTPError, URLError
 
 ROOT = Path(__file__).resolve().parent
 BASE = ROOT/'app'/'index.html'
@@ -9,6 +11,9 @@ VERSION = re.compile(r'\d+\.\d+\.\d+\Z')
 REPO = re.compile(r'[A-Za-z0-9-]+/[A-Za-z0-9_.-]+\Z')
 LIMIT = 8*1024*1024
 ASSET = 'slowly-health.html'
+OFFICIAL_REPO = 'qinjin0321-dot/Slowly-Health'
+OFFICIAL_RELEASES = f'https://github.com/{OFFICIAL_REPO}/releases'
+DESKTOP_ASSET = 'SlowlyHealth.exe'
 CONTRACT = '<meta name="slowly-contract" content="1">'
 
 def ver(s):
@@ -32,6 +37,24 @@ def atomic(path, raw):
 def dump(path, obj): atomic(path,json.dumps(obj,ensure_ascii=False,indent=2,allow_nan=False).encode())
 def load(path,default): return json.loads(path.read_text('utf-8')) if path.exists() else default
 
+def validate_timer(timer):
+    if timer is None:
+        return None
+    if not isinstance(timer, dict):
+        raise ValueError('计时状态格式不正确')
+    phase = timer.get('phase')
+    remaining = timer.get('remaining')
+    deadline = timer.get('deadline')
+    if (
+        phase not in ('work', 'rest')
+        or type(remaining) not in (int, float)
+        or not 0 <= remaining <= 180 * 60
+        or 'deadline' not in timer
+        or (deadline is not None and (type(deadline) is not int or not 0 < deadline <= 8_640_000_000_000_000))
+    ):
+        raise ValueError('计时状态格式不正确')
+    return {'phase': phase, 'remaining': remaining, 'deadline': deadline}
+
 def read_remote(url, max_bytes=LIMIT):
     req=urllib.request.Request(url,headers={'User-Agent':'Slowly-Health-Updater/1','Accept':'application/vnd.github+json' if 'api.github.com/' in url else 'application/octet-stream'})
     with urllib.request.urlopen(req,timeout=20) as res:
@@ -41,8 +64,17 @@ def read_remote(url, max_bytes=LIMIT):
         if len(raw)>max_bytes: raise ValueError('下载文件超过大小限制')
         return raw
 
+def latest_release(repo):
+    release = json.loads(read_remote(f'https://api.github.com/repos/{repo}/releases/latest', 2*1024*1024))
+    tag = release['tag_name']
+    version = tag.removeprefix('v')
+    ver(version)
+    if release.get('draft') or release.get('prerelease'):
+        raise ValueError('拒绝非正式版')
+    return release, tag, version
+
 class State:
-    def __init__(self, root=ROOT, verify=True, *, local_root=None, updates_enabled=True):
+    def __init__(self, root=ROOT, verify=True, *, local_root=None, updates_enabled=True, timer_enabled=False):
         local_root = root if local_root is None else Path(local_root)
         self.root = root
         self.base = root / 'app' / 'index.html'
@@ -56,6 +88,7 @@ class State:
         self.token = secrets.token_urlsafe(32)
         self.candidate = None
         self.updates_enabled = updates_enabled
+        self.timer_enabled = timer_enabled
         self.base_version = html_version(self.base.read_bytes())
         self.active = {'current': self.base_version, 'previous': None}
         self.settings = {'repo': '', 'auto': False}
@@ -79,7 +112,10 @@ class State:
             'auto': bool(self.settings.get('auto', True)),
         }
         if not self.updates_enabled:
-            details['updatesEnabled'] = False
+            details.update(
+                updatesEnabled=False, updatesMode='desktop-check',
+                repo=OFFICIAL_REPO, releasesUrl=OFFICIAL_RELEASES,
+            )
         return details
     def backup(self,reason):
         if self.data.exists():
@@ -88,19 +124,27 @@ class State:
         if payload.get('revision')!=self.record['revision']: raise ValueError('记录已在其他页面修改，请先导出当前记录，再刷新页面')
         data=payload.get('data')
         if not isinstance(data,dict) or not isinstance(data.get('days'),dict) or not isinstance(data.get('habits'),list) or not isinstance(data.get('settings'),dict): raise ValueError('数据格式不正确')
+        timer = self.record.get('timer')
+        if self.timer_enabled and 'timer' in payload:
+            timer = validate_timer(payload['timer'])
+        rec = {'revision': self.record['revision'] + 1, 'data': data}
+        if timer is not None:
+            rec['timer'] = timer
         if payload.get('import') or (self.data.exists() and dt.date.fromtimestamp(self.data.stat().st_mtime)!=dt.date.today()): self.backup('import' if payload.get('import') else 'daily')
-        rec={'revision':self.record['revision']+1,'data':data}; dump(self.data,rec); self.record=rec; return {'revision':rec['revision']}
+        dump(self.data, rec)
+        self.record = rec
+        return {'revision': rec['revision']}
     def configure(self,payload):
         repo=str(payload.get('repo','')).strip()
         if repo and (not REPO.fullmatch(repo) or repo.split('/')[1] in {'.','..'}): raise ValueError('请输入 GitHub 用户名/仓库名（公开仓库）')
         obj={'repo':repo,'auto':bool(payload.get('auto'))}; dump(self.config,obj); self.settings=obj; self.candidate=None; return self.info()
     def check(self):
+        if not self.updates_enabled:
+            return self.check_desktop()
         repo=self.settings.get('repo','')
         if not repo: return {'available':False,'message':'尚未配置 GitHub 仓库；本地使用不受影响。'}
         if not REPO.fullmatch(repo): raise ValueError('仓库配置无效')
-        rel=json.loads(read_remote('https://api.github.com/repos/'+repo+'/releases/latest',2*1024*1024))
-        tag=rel['tag_name']; v=tag.removeprefix('v'); ver(v)
-        if rel.get('draft') or rel.get('prerelease'): raise ValueError('拒绝非正式版')
+        rel, tag, v = latest_release(repo)
         if ver(v)<=ver(self.active['current']): self.candidate=None; return {'available':False,'message':'当前已是最新版本或更高版本。'}
         assets=[a for a in rel.get('assets',[]) if a.get('name')==ASSET and a.get('state')=='uploaded']
         if len(assets)!=1: raise ValueError('正式版本缺少唯一的 '+ASSET+' 发布附件')
@@ -108,6 +152,37 @@ class State:
         if a.get('browser_download_url','').lower()!=url.lower() or not re.fullmatch('sha256:[a-fA-F0-9]{64}',digest) or not 0<a.get('size',0)<=LIMIT: raise ValueError('发布附件来源、大小或 SHA-256 信息不完整')
         self.candidate={'version':v,'url':url,'digest':digest.split(':')[1].lower(),'size':a['size'],'notes':str(rel.get('body') or '')[:4000]}
         return {'available':True,'version':v,'notes':self.candidate['notes'],'message':'发现正式版本 '+v}
+    def check_desktop(self):
+        try:
+            release, tag, version = latest_release(OFFICIAL_REPO)
+        except HTTPError as error:
+            raise ValueError(f'GitHub 返回 HTTP {error.code}。可打开 GitHub 发布页查看。') from error
+        except (URLError, TimeoutError) as error:
+            if isinstance(getattr(error, 'reason', None), SSLCertVerificationError):
+                raise ValueError('无法验证 GitHub 的 HTTPS 证书。可打开 GitHub 发布页查看。') from error
+            raise ValueError('暂时无法连接 GitHub。可打开 GitHub 发布页查看。') from error
+        expected_url = f'{OFFICIAL_RELEASES}/download/{tag}/{DESKTOP_ASSET}'
+        has_desktop_package = any(
+            asset.get('name') == DESKTOP_ASSET
+            and asset.get('state') == 'uploaded'
+            and asset.get('browser_download_url') == expected_url
+            and re.fullmatch(r'sha256:[a-fA-F0-9]{64}', asset.get('digest') or '')
+            for asset in release.get('assets', [])
+        )
+        available = has_desktop_package and ver(version) > ver(self.base_version)
+        if available:
+            message = f'发现桌面版 {version}。请前往 GitHub 发布页下载 {DESKTOP_ASSET}。'
+        elif not has_desktop_package:
+            message = f'GitHub 最新发布为 {version}，其中没有可用的 Windows 桌面更新包。'
+        else:
+            message = f'当前桌面版 {self.base_version} 已是最新或高于 GitHub 上的桌面版。'
+        return {
+            'available': available,
+            'version': version,
+            'notes': str(release.get('body') or '')[:4000],
+            'releaseUrl': f'{OFFICIAL_RELEASES}/tag/{tag}',
+            'message': message,
+        }
     def install(self,v):
         c=self.candidate
         if not c or c['version']!=v or ver(v)<=ver(self.active['current']): raise ValueError('请重新检查更新')
@@ -135,7 +210,13 @@ class Handler(BaseHTTPRequestHandler):
             with self.server.state.lock:
                 s=self.server.state
                 if self.path in ('/','/index.html'): return self.send(200,s.page(),'text/html; charset=utf-8')
-                if self.path=='/api/state': return self.send(200,{**s.record,'token':s.token,**s.info()})
+                if self.path == '/api/state':
+                    record = {**s.record, 'token': s.token, **s.info()}
+                    if s.timer_enabled:
+                        record.setdefault('timer', None)
+                    else:
+                        record.pop('timer', None)
+                    return self.send(200, record)
             self.send(404,{'error':'未找到'})
         except Exception as e: self.send(500,{'error':str(e)})
     def rollback_locked(self,s):
@@ -151,8 +232,8 @@ class Handler(BaseHTTPRequestHandler):
             with (s.lock if self.path=='/api/save' else s.update_lock):
                 fn={'/api/save':lambda:s.save(p),'/api/config':lambda:s.configure(p),'/api/check':s.check,'/api/install':lambda:s.install(p.get('version')),'/api/rollback':lambda:self.rollback_locked(s)}.get(self.path)
                 if not fn: return self.send(404,{'error':'未找到'})
-                if self.path != '/api/save' and not s.updates_enabled:
-                    return self.send(403, {'error': '本地桌面预览已停用软件更新'})
+                if not s.updates_enabled and self.path not in ('/api/save', '/api/check'):
+                    return self.send(403, {'error': '桌面版请通过 GitHub 发布页下载完整更新包'})
                 result=fn()
             self.send(200,result)
         except Exception as e: self.send(400,{'error':str(e)})

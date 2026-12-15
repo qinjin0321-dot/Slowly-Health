@@ -4,7 +4,9 @@
 
 双击 `dist\SlowlyHealth.exe` 打开独立窗口。需要 Windows 的 Microsoft Edge WebView2 Runtime。
 应用记录保存在 `%LOCALAPPDATA%\SlowlyHealthDesktop\data\health.json`。在「历史与备份」可导入和导出 JSON。
-练习版首次打开时使用空白记录。窗口关闭会结束本次计时，已保存的记录会在下次打开时恢复。
+练习版首次打开时使用空白记录。暂停后关闭窗口，再打开会保留剩余时间。运行中关闭应用时，下次启动会根据原定结束时间恢复。
+右上角「悬浮计时」打开 Windows 置顶小窗，主界面和小窗控制同一个计时器。
+在「软件更新」中点击「检查更新」可查询 GitHub Releases，也可以打开发布页。桌面版升级使用发布页上的 Windows EXE。原有网页版的 HTML 更新只用于网页版。
 
 在项目根目录打开 PowerShell。本机已准备好开发环境，可以直接使用。
 

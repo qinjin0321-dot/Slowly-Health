@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>慢一点 · 悬浮计时</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      --accent: #39644e;
+      --soft: #deebe0;
+      --line: #becfc2;
+      margin: 0;
+      padding: 12px 14px;
+      color: #233a32;
+      background: #f4f8f4;
+      font: 13px/1.4 "Microsoft YaHei", sans-serif;
+    }
+    body.rest {
+      --accent: #82541e;
+      --soft: #f1e4cf;
+      --line: #dcc7a8;
+      background: #fff9ef;
+    }
+    header, .controls, footer { display: flex; align-items: center; gap: 8px; }
+    header, footer { justify-content: space-between; }
+    header strong { color: var(--accent); }
+    button {
+      min-height: 30px;
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      padding: 4px 7px;
+      color: var(--accent);
+      background: transparent;
+      font: inherit;
+      cursor: pointer;
+    }
+    button:hover:not(:disabled) { background: var(--soft); }
+    button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    button:disabled { opacity: .58; cursor: default; }
+    .clock {
+      margin-top: 4px;
+      color: var(--accent);
+      font-size: 46px;
+      font-variant-numeric: tabular-nums;
+      font-weight: 650;
+      line-height: 1.15;
+      text-align: center;
+    }
+    progress {
+      display: block;
+      width: 100%;
+      height: 7px;
+      margin: 7px 0 10px;
+      overflow: hidden;
+      border: 0;
+      border-radius: 8px;
+      background: var(--soft);
+    }
+    progress::-webkit-progress-bar { background: var(--soft); }
+    progress::-webkit-progress-value { background: var(--accent); }
+    .controls button { flex: 1; }
+    .controls .primary, .controls .primary:hover:not(:disabled) {
+      border-color: var(--accent);
+      background: var(--accent);
+      color: white;
+    }
+    footer { margin-top: 9px; color: #53645b; font-size: 12px; }
+    footer span:first-child { min-width: 0; }
+    footer span:last-child { flex-shrink: 0; }
+    #status { margin: 6px 0 0; color: var(--accent); }
+    #status:empty { display: none; }
+  </style>
+</head>
+<body>
+  <header>
+    <strong id="phase">工间计时</strong>
+    <button id="showMain" type="button">显示主窗口</button>
+  </header>
+  <div id="clock" class="clock" role="timer" aria-label="剩余时间">--:--</div>
+  <progress id="progress" max="100" value="0" aria-label="计时进度"></progress>
+  <div class="controls" aria-label="悬浮计时控制">
+    <button class="primary" type="button" data-action="toggle" disabled>开始计时</button>
+    <button type="button" data-action="reset" disabled>重置</button>
+    <button type="button" data-action="switch" disabled>切换</button>
+  </div>
+  <footer>
+    <span id="next"></span>
+    <span id="breaks"></span>
+  </footer>
+  <p id="status" role="status">正在连接计时器…</p>
+  <script>
+    const phase = document.getElementById('phase');
+    const clock = document.getElementById('clock');
+    const progress = document.getElementById('progress');
+    const nextStep = document.getElementById('next');
+    const breaks = document.getElementById('breaks');
+    const status = document.getElementById('status');
+    const buttons = [...document.querySelectorAll('[data-action]')];
+    let revision = 0;
+    let commandPending = false;
+    let refreshTimer;
+
+    function setControlsEnabled(enabled) {
+      for (const button of buttons) button.disabled = !enabled;
+    }
+
+    function render(timer) {
+      if (!timer) {
+        setControlsEnabled(false);
+        status.textContent = '正在连接计时器…';
+        return;
+      }
+      document.body.classList.toggle('rest', timer.phase === 'rest');
+      phase.textContent = timer.phase === 'rest' ? '休息阶段' : '工作阶段';
+      clock.textContent = timer.clock;
+      progress.value = timer.progress;
+      buttons[0].textContent = timer.button;
+      nextStep.textContent = timer.next;
+      breaks.textContent = `已休息 ${timer.breaks} 次`;
+      status.textContent = timer.status;
+      setControlsEnabled(true);
+    }
+
+    function scheduleRefresh(delay) {
+      clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(refresh, delay);
+    }
+
+    async function refresh() {
+      if (commandPending) return;
+      const requestedRevision = revision;
+      let delay = 400;
+      try {
+        const timer = await window.pywebview.api.snapshot();
+        if (requestedRevision === revision) render(timer);
+      } catch {
+        if (requestedRevision === revision) {
+          setControlsEnabled(false);
+          status.textContent = '暂时无法同步计时器。';
+        }
+        delay = 1000;
+      } finally {
+        if (!commandPending && requestedRevision === revision) scheduleRefresh(delay);
+      }
+    }
+
+    for (const button of buttons) {
+      button.addEventListener('click', async () => {
+        if (commandPending) return;
+        revision += 1;
+        commandPending = true;
+        clearTimeout(refreshTimer);
+        setControlsEnabled(false);
+        try {
+          await window.pywebview.api.command(button.dataset.action);
+        } catch {
+          status.textContent = '计时操作失败，请再试一次。';
+        } finally {
+          commandPending = false;
+          refresh();
+        }
+      });
+    }
+
+    document.getElementById('showMain').addEventListener('click', async () => {
+      try {
+        await window.pywebview.api.show_main();
+      } catch {
+        status.textContent = '暂时无法显示主窗口。';
+      }
+    });
+    window.addEventListener('pywebviewready', refresh, {once: true});
+  </script>
+</body>
+</html>
