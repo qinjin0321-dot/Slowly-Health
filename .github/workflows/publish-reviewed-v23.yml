@@ -71,5 +71,6 @@ jobs:
           fi
       - name: Verify live GitHub upgrade and rollback with synthetic data
         run: |
+          set -o pipefail
           python tools/bootstrap_v23.py verify | tee "$RUNNER_TEMP/slowly-validation.txt"
           cat "$RUNNER_TEMP/slowly-validation.txt" >> "$GITHUB_STEP_SUMMARY"
