@@ -97,6 +97,33 @@ def latest_release(repo):
         raise ValueError('拒绝非正式版')
     return release, tag, version
 
+def latest_desktop_release():
+    from desktop_update import TAG_PREFIX, version_parts
+
+    latest = None
+    page_size = 40
+    for page in range(1, 4):
+        url = f'https://api.github.com/repos/{OFFICIAL_REPO}/releases?per_page={page_size}&page={page}'
+        releases = json.loads(read_remote(url, 4 * LIMIT))
+        if not isinstance(releases, list):
+            raise ValueError('GitHub 返回的桌面发布信息格式不正确。')
+        for release in releases:
+            if not isinstance(release, dict) or release.get('draft') or release.get('prerelease'):
+                continue
+            tag = release.get('tag_name')
+            if not isinstance(tag, str) or not tag.startswith(TAG_PREFIX):
+                continue
+            version = tag[len(TAG_PREFIX):]
+            try:
+                parts = version_parts(version)
+            except ValueError:
+                continue
+            if latest is None or parts > version_parts(latest[2]):
+                latest = release, tag, version
+        if len(releases) < page_size:
+            break
+    return latest
+
 def desktop_release_page():
     with open_remote(f'{OFFICIAL_RELEASES}/latest', 'text/html') as response:
         url = response.geturl()
@@ -132,6 +159,7 @@ class State:
         self.candidate = None
         self.updates_enabled = updates_enabled
         self.desktop_updater = desktop_updater
+        self._desktop_update_pending = False
         self.timer_enabled = timer_enabled or shared_timer
         self.base_version = html_version(self.base.read_bytes())
         self.active = {'current': self.base_version, 'previous': None}
@@ -162,9 +190,8 @@ class State:
                 repo=OFFICIAL_REPO, releasesUrl=OFFICIAL_RELEASES,
             )
         if self.desktop_updater is not None:
-            from desktop_update import DESKTOP_VERSION
-            details.update(version=DESKTOP_VERSION, updatesMode='desktop-full', auto=self.desktop_updater.auto,
-                           desktopUpdate=self.desktop_updater.latest)
+            details.update(version=self.desktop_updater.version, updatesMode='desktop-full', auto=self.desktop_updater.auto,
+                           desktopUpdate=self.desktop_updater.latest, desktopUpdateResult=self.desktop_updater.result())
         return details
     def backup(self,reason):
         if self.data.exists():
@@ -187,13 +214,16 @@ class State:
         return self.timer.snapshot()
 
     def timer_command(self, action, seq=None):
-        return self.timer.command(action, seq)
+        with self.lock:
+            self.require_writable()
+            return self.timer.command(action, seq)
 
     def interrupt_timer(self, reason):
         return self.timer.interrupt(reason)
 
     def save(self, payload):
         with self.lock:
+            self.require_writable()
             importing = bool(payload.get('import'))
             data = payload.get('data')
             if not isinstance(data,dict) or not isinstance(data.get('days'),dict) or not isinstance(data.get('habits'),list) or not isinstance(data.get('settings'),dict):
@@ -219,8 +249,10 @@ class State:
             return result
     def configure(self,payload):
         if self.desktop_updater is not None:
-            self.desktop_updater.configure(payload.get('auto'), dump)
-            return self.info()
+            with self.lock:
+                self.require_writable()
+                self.desktop_updater.configure(payload.get('auto'), dump)
+                return self.info()
         repo=str(payload.get('repo','')).strip()
         if repo and (not REPO.fullmatch(repo) or repo.split('/')[1] in {'.','..'}): raise ValueError('请输入 GitHub 用户名/仓库名（公开仓库）')
         obj={'repo':repo,'auto':bool(payload.get('auto'))}; dump(self.config,obj); self.settings=obj; self.candidate=None; return self.info()
@@ -240,8 +272,24 @@ class State:
         return {'available':True,'version':v,'notes':self.candidate['notes'],'message':'发现正式版本 '+v}
     def check_desktop(self):
         if self.desktop_updater is not None:
-            self.desktop_updater.candidate = None
-            self.desktop_updater.latest = None
+            from desktop_update import NETWORK_ERRORS, network_error
+
+            try:
+                latest = latest_desktop_release()
+            except NETWORK_ERRORS as error:
+                message = network_error(error)
+                self.desktop_updater.unavailable(message)
+                raise ValueError(message) from error
+            except (UnicodeError, json.JSONDecodeError) as error:
+                message = 'GitHub 返回的桌面发布信息格式不正确。请稍后重试。'
+                self.desktop_updater.unavailable(message)
+                raise ValueError(message) from error
+            except ValueError as error:
+                self.desktop_updater.unavailable(str(error))
+                raise
+            if latest is None:
+                return self.desktop_updater.unavailable('GitHub 上暂无桌面版发布，当前版本可继续使用。')
+            return self.desktop_updater.consider(*latest)
         try:
             release, tag, version = latest_release(OFFICIAL_REPO)
         except HTTPError as error:
@@ -249,10 +297,7 @@ class State:
                 error.headers.get('X-RateLimit-Remaining') == '0' or error.headers.get('Retry-After')
             )):
                 try:
-                    result = desktop_release_page()
-                    if self.desktop_updater is not None:
-                        self.desktop_updater.latest = result
-                    return result
+                    return desktop_release_page()
                 except (URLError, TimeoutError, ValueError) as page_error:
                     raise ValueError('GitHub API 暂时限流。可打开 GitHub 发布页查看。') from page_error
             raise ValueError(f'GitHub 返回 HTTP {error.code}。可打开 GitHub 发布页查看。') from error
@@ -260,8 +305,6 @@ class State:
             if isinstance(getattr(error, 'reason', None), ssl.SSLCertVerificationError):
                 raise ValueError('无法验证 GitHub 的 HTTPS 证书。可打开 GitHub 发布页查看。') from error
             raise ValueError('暂时无法连接 GitHub。可打开 GitHub 发布页查看。') from error
-        if self.desktop_updater is not None:
-            return self.desktop_updater.consider(release, tag, version)
         expected_url = f'{OFFICIAL_RELEASES}/download/{tag}/{DESKTOP_ASSET}'
         has_desktop_package = any(
             asset.get('name') == DESKTOP_ASSET
@@ -284,6 +327,27 @@ class State:
             'releaseUrl': f'{OFFICIAL_RELEASES}/tag/{tag}',
             'message': message,
         }
+    def require_writable(self):
+        if self._desktop_update_pending:
+            raise ValueError('桌面更新已开始，请等待应用重启后再修改。')
+
+    def require_idle_update(self):
+        self.require_writable()
+        if self.timer is not None and self.timer_snapshot()['running']:
+            raise ValueError('计时正在进行，请暂停计时后再安装更新。')
+
+    def prepare_desktop_update(self, version):
+        with self.lock:
+            self.require_idle_update()
+        return self.desktop_updater.prepare(version, open_remote)
+
+    def launch_desktop_update(self):
+        with self.update_lock, self.lock:
+            self.require_idle_update()
+            self.desktop_updater.launch()
+            self._desktop_update_pending = True
+            return True
+
     def install(self,v):
         c=self.candidate
         if not c or c['version']!=v or ver(v)<=ver(self.active['current']): raise ValueError('请重新检查更新')
@@ -358,7 +422,7 @@ class Handler(BaseHTTPRequestHandler):
                 '/api/install': lambda: s.install(p.get('version')), '/api/rollback': lambda: self.rollback_locked(s),
             }
             if s.desktop_updater is not None and not s.updates_enabled:
-                operations['/api/desktop-install'] = lambda: s.desktop_updater.prepare(p.get('version'), open_remote)
+                operations['/api/desktop-install'] = lambda: s.prepare_desktop_update(p.get('version'))
             fn = operations.get(self.path)
             if fn is None:
                 return self.send(404, {'error': '未找到'})

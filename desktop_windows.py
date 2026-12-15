@@ -6,7 +6,7 @@ import threading
 from launcher import dump, load
 from windows_shell import WindowsShell, foreground_window
 
-TITLE = '慢一点 · P01 桌面预览'
+TITLE = '慢一点 · 主工作台'
 FLOAT_TITLE = '慢一点 · 悬浮计时'
 FLOAT_PAGE = Path(__file__).resolve().parent / 'app' / 'timer-float.html'
 COLLAPSED_SIZE = (204, 48)
@@ -92,11 +92,14 @@ class DesktopWindows:
         if self._shell is not None:
             previous, self._prior_focus = self._prior_focus, None
             self._shell.invoke(lambda: self._shell.preserve_focus(previous))
-        if self._ready:
-            ready, self._ready = self._ready, None
-            ready()
         if self._tray_ready:
             background(self._notification_loop)
+
+    def _confirm_healthy_startup(self):
+        with self._lock:
+            if self._ready is not None:
+                self._ready()
+                self._ready = None
 
     def _notification_loop(self):
         initial = self._state.timer_snapshot().get('event')
@@ -237,6 +240,7 @@ class TimerFloatBridge:
 
     def snapshot(self):
         result = self._windows._state.timer_snapshot()
+        self._windows._confirm_healthy_startup()
         return {**result, 'expanded': self._windows._expanded, 'topmost': self._windows._topmost}
 
     def command(self, action, seq=None):
@@ -268,9 +272,8 @@ class WorkbenchBridge:
         return self._windows.open_timer_float()
 
     def apply_desktop_update(self):
-        updater = self._windows._updater
-        if updater is None:
+        if self._windows._updater is None:
             return False
-        updater.launch()
+        self._windows._state.launch_desktop_update()
         background(self._windows.exit_application)
         return True

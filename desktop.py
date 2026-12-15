@@ -76,7 +76,7 @@ def _check_updates(state):
 
 
 def main():
-    from desktop_update import DesktopUpdater, mark_ready, run_worker
+    from desktop_update import DesktopUpdater, mark_ready, run_worker, startup_update_permitted
 
     parser = argparse.ArgumentParser(description=TITLE)
     parser.add_argument('--data-dir', type=Path, help='Use a separate directory for development records')
@@ -99,6 +99,8 @@ def main():
         with InstanceWake(data_dir) as wake:
             try:
                 with single_instance(data_dir):
+                    if not startup_update_permitted(data_dir, args.desktop_update_ready, executable=executable):
+                        return 0
                     updater = DesktopUpdater(data_dir, executable=executable)
                     with desktop_runtime(data_dir, updater) as (url, state):
                         import webview

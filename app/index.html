@@ -527,6 +527,9 @@ const updateMsg=t=>$('updateMessage').textContent=t;
 const fullDesktopUpdates = session?.updatesMode === 'desktop-full';
 const desktopUpdates = fullDesktopUpdates || session?.updatesMode === 'desktop-check';
 const releaseLink = node('a', '打开 GitHub 发布页');
+const latestDesktopVersion = node('p', '最新桌面版 尚未检查', 'muted');
+const desktopUpdateResult = node('p', null, 'status');
+desktopUpdateResult.setAttribute('role', 'status');
 if (desktopUpdates) {
   releaseLink.href = session.releasesUrl;
   releaseLink.target = '_blank';
@@ -536,9 +539,13 @@ if (desktopUpdates) {
   $('updateAuto').closest('label').hidden = !fullDesktopUpdates;
   $('updateConfig').hidden = !fullDesktopUpdates;
   $('updateDialog').querySelector('small').textContent = fullDesktopUpdates
-    ? '桌面更新使用已验证签名的完整 Windows 程序，个人记录仍保存在本机。'
+    ? '安装前会验证签名并备份本机记录和设置。新版启动验证通过后继续使用原有记录。'
     : '检查结果会显示 GitHub 上的最新版本。桌面程序请使用发布页提供的 Windows EXE 更新。';
-  if (fullDesktopUpdates) $('updateInstall').textContent = '下载并安装';
+  if (fullDesktopUpdates) {
+    $('updateInstall').textContent = '下载并安装';
+    desktopUpdateResult.hidden = true;
+    $('updateVersion').after(latestDesktopVersion, desktopUpdateResult);
+  }
 }
 async function updateApi(path, body={}, retry=true) {
   if (!session) throw Error('请先通过启动器打开软件');
@@ -561,8 +568,20 @@ function renderRelease(result) {
   updateCandidate = result.available ? result.version : null;
   $('updateInstall').hidden = !updateCandidate || (desktopUpdates && !fullDesktopUpdates);
   $('updateNotes').textContent = result.notes || '';
+  if (fullDesktopUpdates) {
+    $('updateVersion').textContent = '当前桌面版 ' + (result.currentVersion || session.version);
+    latestDesktopVersion.textContent = result.latestVersion
+      ? '最新桌面版 ' + result.latestVersion
+      : '最新桌面版 暂无发布信息';
+  }
   if (desktopUpdates) releaseLink.href = result.releaseUrl || session.releasesUrl;
   $('updateOpen').textContent = result.available ? '软件更新 · 有新版' : '软件更新';
+}
+function renderDesktopUpdateResult(result) {
+  if (!fullDesktopUpdates || !result?.message) return;
+  desktopUpdateResult.hidden = false;
+  desktopUpdateResult.textContent = result.message;
+  if (result.backup) desktopUpdateResult.title = '更新前备份：' + result.backup;
 }
 $('updateOpen').onclick=async()=>{
   if(!updateBusy)showUpdateInfo();
@@ -572,7 +591,10 @@ $('updateOpen').onclick=async()=>{
     try {
       const response=await fetch('/api/state');
       const current=await response.json();
-      if(!updateBusy && response.ok && current.desktopUpdate)renderRelease(current.desktopUpdate);
+      if(!updateBusy && response.ok){
+        if(current.desktopUpdate)renderRelease(current.desktopUpdate);
+        renderDesktopUpdateResult(current.desktopUpdateResult);
+      }
     } catch(error) { /* The main view remains usable offline. */ }
   }
 };$('updateClose').onclick=()=>$('updateDialog').close();
@@ -589,6 +611,7 @@ async function checkUpdate() {
     renderRelease(await updateApi('/api/check'));
   } catch (error) {
     const detail = String(error.message || '未知错误').trim().replace(/[。！？.!?]+$/u, '');
+    if (fullDesktopUpdates) latestDesktopVersion.textContent = '最新桌面版 暂时无法查询';
     updateMsg('检查失败：' + detail + '。' + (desktopUpdates ? '' : '可继续离线使用。'));
   } finally {
     updateLock(false);
@@ -597,9 +620,9 @@ async function checkUpdate() {
 $('updateCheck').onclick=()=>checkUpdate();
 async function applyUpdate(rollback=false){
   if(updateBusy||!session||(!rollback&&!updateCandidate))return;
-  if(!fullDesktopUpdates&&running){updateMsg('计时正在运行，请暂停或完成后再更新。');return;}
+  if(running){updateMsg('计时正在运行，请暂停或完成后再更新。');return;}
   if(saveFailed){updateMsg('当前数据未保存，请导出备份并处理保存失败后再更新。');return;}
-  const prompt=fullDesktopUpdates ? `下载并安装 Windows 桌面版 ${updateCandidate}？程序将重新启动。`
+  const prompt=fullDesktopUpdates ? `下载并安装 Windows 桌面版 ${updateCandidate}？程序会先备份本机记录和设置，再重新启动。`
     : rollback?'回退程序版本？健康记录保持当前内容。':'安装已检测到的正式版本？将备份数据并重新加载页面。';
   if(!confirm(prompt))return;
   updateLock(true);
@@ -609,14 +632,18 @@ async function applyUpdate(rollback=false){
     if(fullDesktopUpdates){
       if(!bridge?.apply_desktop_update)throw Error('请在 Windows 桌面程序中安装');
       await updateApi('/api/desktop-install',{version:updateCandidate});
-      updateMsg('更新包验证完成，正在重启…');
-      await bridge.apply_desktop_update();
+      updateMsg('更新包验证完成，正在准备备份和重启…');
+      if (!await bridge.apply_desktop_update()) throw Error('更新程序未能启动，请稍后重试');
     } else {
       await updateApi(rollback?'/api/rollback':'/api/install',rollback?{}:{version:updateCandidate});
       location.reload();
     }
-  } catch(e){updateMsg('操作失败：'+e.message+'。旧版仍可继续使用。');updateLock(false);}
+  } catch(e){updateMsg('操作失败：'+String(e.message || '请稍后重试').replace(/[。！？.!?]+$/u, '')+'。');updateLock(false);}
 }
 $('updateInstall').onclick=()=>applyUpdate();$('updateRollback').onclick=()=>applyUpdate(true);showUpdateInfo();if(!desktopPreview&&session?.auto&&session.repo)checkUpdate();
+if (fullDesktopUpdates) {
+  if (session.desktopUpdate) renderRelease(session.desktopUpdate);
+  renderDesktopUpdateResult(session.desktopUpdateResult);
+}
 window.addEventListener('beforeunload',e=>{if(saveFailed){e.preventDefault();e.returnValue=''}});
 </script></body></html>

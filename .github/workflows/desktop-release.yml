@@ -1,0 +1,171 @@
+name: Windows desktop build and release
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish an approved desktop release after the protected deployment review
+        type: boolean
+        default: false
+      desktop_tag:
+        description: Existing desktop-vX.Y.Z tag for the approved source commit
+        type: string
+        required: false
+      release_notes:
+        description: Changelog approved for this desktop release
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    outputs:
+      version: ${{ steps.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install desktop dependencies
+        run: python -m pip install --disable-pip-version-check -r desktop-requirements.txt
+      - name: Run Windows desktop regression tests
+        run: python -m unittest discover -s tests -v
+      - name: Build the desktop EXE
+        id: build
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = python -c 'from desktop_build import DESKTOP_VERSION; print(DESKTOP_VERSION)'
+          if ($LASTEXITCODE -ne 0 -or $version -cnotmatch '\A(?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5})){2}\z') {
+              throw 'Could not determine desktop version.'
+          }
+          & ./build-desktop.ps1 -Python python -Version $version -PublicKeyFile desktop_release_keys.json `
+            -DistPath 'dist/desktop-ci' -WorkPath 'build/desktop-ci'
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath 'dist/desktop-ci/SlowlyHealth.exe')) {
+              throw 'Desktop build did not produce the expected EXE.'
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-build-${{ github.sha }}
+          path: dist/desktop-ci/SlowlyHealth.exe
+          if-no-files-found: error
+
+  publish:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish == true && github.repository == 'qinjin0321-dot/Slowly-Health' && github.ref == 'refs/heads/main' }}
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 15
+    environment: desktop-production
+    concurrency:
+      group: slowly-health-desktop-publication
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Require an approval rule on the protected release environment
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $environment = gh api "repos/$env:GITHUB_REPOSITORY/environments/desktop-production"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $review = @((($environment | ConvertFrom-Json).protection_rules) |
+            Where-Object { $_.type -eq 'required_reviewers' -and $_.reviewers.Count -gt 0 })
+          if ($review.Count -eq 0) { throw 'Configure required reviewers on desktop-production before publishing.' }
+      - name: Verify the approved existing desktop tag
+        shell: pwsh
+        env:
+          DESKTOP_TAG: ${{ inputs.desktop_tag }}
+          BUILT_VERSION: ${{ needs.build.outputs.version }}
+          DESKTOP_NOTES: ${{ inputs.release_notes }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:DESKTOP_TAG -cne "desktop-v$env:BUILT_VERSION" -or [string]::IsNullOrWhiteSpace($env:DESKTOP_NOTES)) {
+              throw 'The approved tag must match the build and provide release notes.'
+          }
+          $tagCommit = git rev-parse --verify "refs/tags/$($env:DESKTOP_TAG)^{commit}"
+          if ($LASTEXITCODE -ne 0 -or $tagCommit -cne $env:GITHUB_SHA) {
+              throw 'The existing desktop tag does not point to the exact reviewed main commit.'
+          }
+          $notes = Join-Path $env:RUNNER_TEMP 'slowly-desktop-notes.md'
+          [IO.File]::WriteAllText($notes, $env:DESKTOP_NOTES, [Text.UTF8Encoding]::new($false))
+          "DESKTOP_NOTES_FILE=$notes" >> $env:GITHUB_ENV
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-build-${{ github.sha }}
+          path: ${{ runner.temp }}/slowly-desktop-release
+      - name: Install artifact verification tooling
+        run: python -m pip install --disable-pip-version-check -r desktop-requirements.txt
+      - name: Sign the exact approved artifact
+        shell: pwsh
+        env:
+          DESKTOP_SIGNING_KEY_PEM: ${{ secrets.DESKTOP_SIGNING_KEY_PEM }}
+          BUILT_VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Join-Path $env:RUNNER_TEMP 'slowly-desktop-release/SlowlyHealth.exe'
+          & ./tools/Sign-DesktopRelease.ps1 -Executable $exe -Version $env:BUILT_VERSION -GitHubSecret
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath "$exe.sig")) {
+              throw 'No verified signature was produced.'
+          }
+      - name: Upload and verify the draft before publishing desktop assets
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DESKTOP_TAG: ${{ inputs.desktop_tag }}
+          BUILT_VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Join-Path $env:RUNNER_TEMP 'slowly-desktop-release/SlowlyHealth.exe'
+          gh release create $env:DESKTOP_TAG $exe "$exe.sig" --repo $env:GITHUB_REPOSITORY `
+            --draft --verify-tag --target $env:GITHUB_SHA --latest=false `
+            --title "慢一点 Windows 桌面版 $env:BUILT_VERSION" --notes-file $env:DESKTOP_NOTES_FILE
+          if ($LASTEXITCODE -ne 0) { throw 'Could not create the desktop release draft.' }
+          $releaseJson = gh release view $env:DESKTOP_TAG --repo $env:GITHUB_REPOSITORY --json databaseId,isDraft,tagName
+          if ($LASTEXITCODE -ne 0) { throw 'Could not read the desktop release draft.' }
+          $draft = $releaseJson | ConvertFrom-Json
+          if ($draft.isDraft -ne $true -or $draft.tagName -cne $env:DESKTOP_TAG -or $draft.databaseId -le 0) {
+              throw 'The expected desktop release draft was not found.'
+          }
+          $releaseEndpoint = "repos/$env:GITHUB_REPOSITORY/releases/$($draft.databaseId)"
+          $assetsJson = gh api "$releaseEndpoint/assets?per_page=100"
+          if ($LASTEXITCODE -ne 0) { throw 'Could not read the uploaded desktop assets.' }
+          $assets = @($assetsJson | ConvertFrom-Json)
+          if ($assets.Count -ne 2) { throw 'The draft must contain exactly two desktop assets.' }
+          foreach ($file in @($exe, "$exe.sig")) {
+              $local = Get-Item -LiteralPath $file
+              $asset = @($assets | Where-Object { $_.name -ceq $local.Name })
+              $digest = (Get-FileHash -LiteralPath $local.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+              if ($asset.Count -ne 1 -or $asset[0].state -cne 'uploaded' -or $local.Length -le 0 -or
+                  $asset[0].size -ne $local.Length -or $asset[0].digest -cne "sha256:${digest}") {
+                  throw "Draft asset verification failed for $($local.Name)."
+              }
+          }
+          $publishedJson = gh api --method PATCH $releaseEndpoint -F draft=false -f make_latest=false
+          if ($LASTEXITCODE -ne 0) { throw 'GitHub could not publish the verified desktop draft.' }
+          $published = $publishedJson | ConvertFrom-Json
+          if ($published.draft -ne $false -or $published.tag_name -cne $env:DESKTOP_TAG -or $published.id -ne $draft.databaseId) {
+              throw 'GitHub did not confirm the expected published desktop release.'
+          }
+          Write-Output $published.html_url

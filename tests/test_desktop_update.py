@@ -3,16 +3,19 @@ import hashlib
 import io
 import json
 import os
+from http.client import IncompleteRead
 from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
+from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, Request, build_opener
 
 import desktop_update as update
 from desktop import desktop_runtime
+from launcher import latest_desktop_release
 
 
 class Response(io.BytesIO):
@@ -28,13 +31,32 @@ def asset(version, name, data):
     return {
         'name': name, 'state': 'uploaded', 'size': len(data),
         'digest': 'sha256:' + hashlib.sha256(data).hexdigest(),
-        'browser_download_url': f'{update.RELEASES}/download/v{version}/{name}',
+        'browser_download_url': f'{update.RELEASES}/download/{update.TAG_PREFIX}{version}/{name}',
     }
+
+
+class DesktopReleaseDiscoveryTests(unittest.TestCase):
+    def test_stable_desktop_tags_are_selected_across_pages_by_version(self):
+        legacy_releases = [{'tag_name': 'v9.5.0'}] * 39 + [{'tag_name': 'desktop-v2.4.9'}]
+        desktop_releases = [
+            {'tag_name': 'desktop-v2.5.0'}, {'tag_name': 'desktop-v2.4.10'},
+            {'tag_name': 'desktop-v9.0.0', 'prerelease': True}, {'tag_name': 'desktop-v8.0.0', 'draft': True},
+            {'tag_name': 'desktop-v7.0.0-rc1'}, {'tag_name': None},
+        ]
+        pages = [json.dumps(page).encode() for page in (legacy_releases, desktop_releases)]
+        with patch('launcher.read_remote', side_effect=pages) as request:
+            release, tag, version = latest_desktop_release()
+        self.assertEqual(release, desktop_releases[0])
+        self.assertEqual((tag, version), ('desktop-v2.5.0', '2.5.0'))
+        self.assertEqual([call.args[0].split('?')[-1] for call in request.call_args_list],
+                         ['per_page=40&page=1', 'per_page=40&page=2'])
 
 
 @unittest.skipUnless(sys.platform == 'win32', 'Windows RSA verification')
 class FullDesktopUpdateTests(unittest.TestCase):
     version = '9.8.7'
+    tag = update.TAG_PREFIX + version
+    parent = 123
     payload = b'isolation-only full-app fixture'
 
     @classmethod
@@ -75,8 +97,12 @@ try {
         self.data.mkdir()
         self.original = self.install / update.EXE_NAME
         self.original.write_bytes(b'old app fixture')
-        for name in ('health.json', 'diary.json', 'preferences.json'):
-            (self.data / name).write_bytes(b'personal test data stays unchanged: ' + name.encode('ascii'))
+        self.profile_files = ('data/health.json', 'data/diary.json', 'desktop-window.json', 'desktop-update.json')
+        for name in self.profile_files:
+            path = self.data / name
+            path.parent.mkdir(exist_ok=True)
+            payload = {'revision': 0, 'data': None} if name == 'data/health.json' else {'fixture': name}
+            path.write_text(json.dumps(payload), encoding='utf-8')
         self.updater = update.DesktopUpdater(self.data, self.original, keys=self.keys)
         self.release = {'assets': [asset(self.version, update.EXE_NAME, self.payload),
                                    asset(self.version, update.SIGNATURE_NAME, self.signature)],
@@ -87,23 +113,36 @@ try {
         return Response(raw, url)
 
     def prepare(self):
-        self.assertTrue(self.updater.consider(self.release, 'v' + self.version, self.version)['available'])
+        self.assertTrue(self.updater.consider(self.release, self.tag, self.version)['available'])
         self.updater.prepare(self.version, self.open)
         return self.updater.staged
 
+    def authorize(self, stage):
+        update.write_json(self.data / update.PENDING, {'stage': str(stage), 'phase': 'waiting', 'parent': self.parent})
+
+    def profile_snapshot(self):
+        return {name: (self.data / name).read_bytes() for name in self.profile_files}
+
+    def test_startup_checks_default_on_and_saved_opt_out_is_respected(self):
+        self.updater.config.unlink()
+        new_profile = update.DesktopUpdater(self.data, self.original)
+        self.assertTrue(new_profile.auto)
+        new_profile.configure(False, update.write_json)
+        self.assertFalse(update.DesktopUpdater(self.data, self.original).auto)
+
     def test_exact_official_assets_and_pinned_key_required(self):
-        unconfigured = update.DesktopUpdater(self.data, self.original)
-        self.assertFalse(unconfigured.consider(self.release, 'v' + self.version, self.version)['available'])
+        unconfigured = update.DesktopUpdater(self.data, self.original, keys=())
+        self.assertFalse(unconfigured.consider(self.release, self.tag, self.version)['available'])
         self.release['assets'].append(self.release['assets'][0])
-        self.assertFalse(self.updater.consider(self.release, 'v' + self.version, self.version)['available'])
+        self.assertFalse(self.updater.consider(self.release, self.tag, self.version)['available'])
         self.release['assets'].pop()
         self.release['assets'][0]['browser_download_url'] = 'https://example.invalid/SlowlyHealth.exe'
-        self.assertFalse(self.updater.consider(self.release, 'v' + self.version, self.version)['available'])
+        self.assertFalse(self.updater.consider(self.release, self.tag, self.version)['available'])
 
     def test_valid_hash_without_valid_signature_is_rejected_before_exe_download(self):
         bad_signature = bytes([self.signature[0] ^ 1]) + self.signature[1:]
         self.release['assets'][1] = asset(self.version, update.SIGNATURE_NAME, bad_signature)
-        self.updater.consider(self.release, 'v' + self.version, self.version)
+        self.updater.consider(self.release, self.tag, self.version)
         download = Mock(side_effect=lambda url, _mime: Response(bad_signature, url))
         with self.assertRaisesRegex(ValueError, '签名无效'):
             self.updater.prepare(self.version, download)
@@ -111,18 +150,135 @@ try {
         self.assertEqual(list(self.install.iterdir()), [self.original])
         self.assertEqual(self.original.read_bytes(), b'old app fixture')
 
+    def test_interrupted_and_timed_out_downloads_clean_partial_files(self):
+        self.updater.consider(self.release, self.tag, self.version)
+        for error, message in ((IncompleteRead(b'partial'), '下载中断'), (TimeoutError(), '超时')):
+            with self.subTest(error=type(error).__name__):
+                def open_fixture(url, mime):
+                    if url.endswith('.sig'):
+                        return self.open(url, mime)
+                    response = Mock(wraps=Response(self.payload, url))
+                    response.__enter__ = Mock(return_value=response)
+                    response.__exit__ = Mock(return_value=False)
+                    response.read1 = Mock(side_effect=[self.payload[:3], error])
+                    return response
+
+                with self.assertRaisesRegex(ValueError, message):
+                    self.updater.prepare(self.version, open_fixture)
+                self.assertIsNone(self.updater.staged)
+                self.assertEqual(list(self.install.iterdir()), [self.original])
+
+    def test_empty_channel_and_network_failure_invalidate_candidate(self):
+        self.updater.consider(self.release, self.tag, self.version)
+        with desktop_runtime(self.data, self.updater) as (_, state):
+            releases = json.dumps([{'tag_name': 'v99.9.9'}]).encode()
+            with patch('launcher.read_remote', return_value=releases):
+                result = state.check_desktop()
+            self.assertEqual(result['currentVersion'], update.DESKTOP_VERSION)
+            self.assertIsNone(result['latestVersion'])
+            self.assertIsNone(result['version'])
+            self.assertFalse(result['available'])
+            self.assertIsNone(self.updater.candidate)
+            for error, message in ((URLError('fixture offline'), '离线使用'),
+                                   (HTTPError('fixture URL', 429, '', None, None), '限制')):
+                with self.subTest(error=type(error).__name__):
+                    with patch('launcher.read_remote', side_effect=error):
+                        with self.assertRaisesRegex(ValueError, message):
+                            state.check_desktop()
+                    self.assertIn(message, state.info()['desktopUpdate']['message'])
+
+    def test_timer_prevents_download_and_final_start_then_reservation_blocks_duplicates(self):
+        with desktop_runtime(self.data, self.updater) as (_, state):
+            self.updater.consider(self.release, self.tag, self.version)
+            state.timer_command('start')
+            with patch('launcher.open_remote', side_effect=self.open) as request:
+                with self.assertRaisesRegex(ValueError, '暂停计时'):
+                    state.prepare_desktop_update(self.version)
+                request.assert_not_called()
+                state.timer_command('pause')
+                state.prepare_desktop_update(self.version)
+            state.timer_command('start')
+            with patch('desktop_update.start_helper', return_value=Mock(pid=321)) as launch:
+                with self.assertRaisesRegex(ValueError, '暂停计时'):
+                    state.launch_desktop_update()
+                launch.assert_not_called()
+                state.timer_command('pause')
+                self.assertTrue(state.launch_desktop_update())
+                launch.assert_called_once()
+            with self.assertRaisesRegex(ValueError, '等待应用重启'):
+                state.timer_command('start')
+            with self.assertRaisesRegex(ValueError, '等待应用重启'):
+                state.save({})
+            with self.assertRaisesRegex(ValueError, '已在安装'):
+                self.updater.launch()
+            self.assertEqual(update.read_json(self.data / update.PENDING)['worker'], 321)
+
+    def test_pending_startup_requires_ready_target_and_owner(self):
+        stage = self.prepare()
+        self.authorize(stage)
+        self.assertFalse(update.startup_update_permitted(self.data, stage / update.READY,
+                                                        executable=self.original))
+        pending = self.data / update.PENDING
+        marker = update.read_json(pending)
+        update.write_json(pending, {**marker, 'phase': 'verifying', 'worker': 321})
+        with patch('desktop_update.process_alive', return_value=True):
+            self.assertFalse(update.startup_update_permitted(self.data, None, executable=self.original))
+            self.assertFalse(update.startup_update_permitted(self.data, stage / update.READY,
+                                                            executable=self.install / 'Other.exe'))
+            self.assertTrue(update.startup_update_permitted(self.data, stage / update.READY,
+                                                           executable=self.original))
+
+    def test_interrupted_waiting_update_resumes_old_app_with_missing_stage(self):
+        stage = self.install / (update.STAGE_PREFIX + 'missing')
+        self.authorize(stage)
+        with patch('desktop_update.process_alive', return_value=False):
+            self.assertTrue(update.startup_update_permitted(self.data, None, executable=self.original))
+        self.assertFalse((self.data / update.PENDING).exists())
+        self.assertEqual(self.updater.result()['status'], 'failed')
+        self.assertEqual(self.original.read_bytes(), b'old app fixture')
+
+    def test_next_normal_start_resumes_interrupted_upgrade_rollback(self):
+        stage = self.prepare()
+        self.authorize(stage)
+        archive = update.snapshot_profile(self.data, stage)
+        old = self.original.read_bytes()
+        original_data = self.profile_snapshot()
+        (stage / update.BACKUP).write_bytes(old)
+        self.original.write_bytes(self.payload)
+        (self.data / 'data/health.json').write_bytes(b'possible incomplete migration')
+        pending = self.data / update.PENDING
+        marker = update.read_json(pending)
+        update.write_json(pending, {**marker, 'phase': 'verifying', 'worker': 321,
+                                    'backupSha256': hashlib.sha256(old).hexdigest()})
+        with patch('desktop_update.process_alive', return_value=False), \
+             patch('desktop_update.start_helper', return_value=Mock(pid=os.getpid())) as helper:
+            self.assertFalse(update.startup_update_permitted(self.data, None, executable=self.original))
+        helper.assert_called_once_with(stage / update.HELPER, stage)
+        self.assertEqual(update.read_json(pending)['phase'], 'restoring')
+        with patch('desktop_update.wait_for_parent'), patch('desktop_update.subprocess.Popen') as restart:
+            result = update.run_worker(stage / update.HELPER, stage, os.getpid(), keys=self.keys)
+        restart.assert_called_once()
+        self.assertEqual(result, 1)
+        self.assertFalse(pending.exists())
+        self.assertEqual(self.updater.result()['status'], 'rolled-back')
+        self.assertEqual(Path(self.updater.result()['backup']), archive)
+        self.assertEqual(self.original.read_bytes(), old)
+        self.assertEqual(self.profile_snapshot(), original_data)
+
     def test_worker_revalidates_signed_payload_against_tampering(self):
         stage = self.prepare()
+        self.authorize(stage)
         (stage / update.STAGED).write_bytes(b'X' * len(self.payload))
-        with patch('desktop_update.subprocess.Popen') as start:
-            result = update.run_worker(stage / update.HELPER, stage, 123, keys=self.keys)
+        with patch('desktop_update.wait_for_parent'), patch('desktop_update.process_alive', return_value=False), \
+             patch('desktop_update.subprocess.Popen') as start:
+            result = update.run_worker(stage / update.HELPER, stage, self.parent, keys=self.keys)
         self.assertEqual(result, 1)
-        start.assert_not_called()
+        start.assert_called_once()
         self.assertIn('完整性', (stage / 'result.txt').read_text(encoding='utf-8'))
         self.assertEqual(self.original.read_bytes(), b'old app fixture')
 
     def test_desktop_api_configures_checks_and_stages_complete_assets(self):
-        release = {**self.release, 'tag_name': 'v' + self.version}
+        release = {**self.release, 'tag_name': self.tag}
         opener = build_opener(ProxyHandler({}))
         with desktop_runtime(self.data, self.updater) as (url, _):
             with opener.open(url + 'api/state', timeout=5) as response:
@@ -138,8 +294,10 @@ try {
                     return json.load(response)
 
             self.assertTrue(post('api/config', {'auto': True})['auto'])
-            with patch('launcher.read_remote', return_value=json.dumps(release).encode()):
-                self.assertTrue(post('api/check', {})['available'])
+            with patch('launcher.read_remote', return_value=json.dumps([release]).encode()):
+                checked = post('api/check', {})
+                self.assertTrue(checked['available'])
+                self.assertEqual(checked['latestVersion'], self.version)
             with patch('launcher.open_remote', side_effect=self.open):
                 self.assertEqual(post('api/desktop-install', {'version': self.version}),
                                  {'prepared': True, 'version': self.version})
@@ -152,14 +310,34 @@ try {
                 self.original.write_bytes(b'old app fixture')
                 self.updater.staged = None
                 stage = self.prepare()
-                snapshot = {entry.name: entry.read_bytes() for entry in self.data.iterdir()}
-                with patch('desktop_update.wait_for_parent'), patch('desktop_update.subprocess.Popen') as start, \
+                self.authorize(stage)
+                snapshot = self.profile_snapshot()
+                process = Mock(**{'poll.return_value': 1})
+
+                def spawn(args, **kwargs):
+                    if '--desktop-update-ready' in args and not healthy:
+                        (self.data / 'data/health.json').write_bytes(b'mutated by failed new version')
+                        (self.data / 'config.local.json').write_bytes(b'new data from failed version')
+                    return process
+
+                with patch('desktop_update.wait_for_parent'), \
+                     patch('desktop_update.subprocess.Popen', side_effect=spawn) as start, \
                      patch('desktop_update.await_ready', return_value=healthy):
-                    start.return_value.poll.return_value = 1
-                    result = update.run_worker(stage / update.HELPER, stage, 123, keys=self.keys)
+                    result = update.run_worker(stage / update.HELPER, stage, self.parent, keys=self.keys)
                 self.assertEqual(result, 0 if healthy else 1)
                 self.assertEqual(self.original.read_bytes(), self.payload if healthy else b'old app fixture')
-                self.assertEqual({entry.name: entry.read_bytes() for entry in self.data.iterdir()}, snapshot)
+                self.assertEqual(self.profile_snapshot(), snapshot)
+                self.assertFalse((self.data / 'config.local.json').exists())
+                terminal = self.updater.result()
+                self.assertEqual(terminal['status'], 'installed' if healthy else 'rolled-back')
+                backup = Path(terminal['backup'])
+                for name, expected in snapshot.items():
+                    self.assertEqual((backup / 'files' / name).read_bytes(), expected)
+                    self.assertEqual(update.read_json(backup / update.MANIFEST)[name], hashlib.sha256(expected).hexdigest())
+                if not healthy:
+                    self.assertEqual((backup / 'failed-version/config.local.json').read_bytes(),
+                                     b'new data from failed version')
+                self.assertFalse((self.data / update.PENDING).exists())
                 self.assertEqual(start.call_count, 1 if healthy else 2)
                 for call in start.call_args_list:
                     self.assertEqual(call.args[0][:3], [str(self.original), '--data-dir', str(self.data)])
@@ -204,15 +382,16 @@ class Fixture {
                 self.release = {'assets': [asset(self.version, update.EXE_NAME, self.payload),
                                            asset(self.version, update.SIGNATURE_NAME, self.signature)]}
                 stage = self.prepare()
-                snapshot = {entry.name: entry.read_bytes() for entry in self.data.iterdir()}
+                self.authorize(stage)
+                snapshot = self.profile_snapshot()
                 with patch('desktop_update.wait_for_parent'), patch('desktop_update.subprocess.Popen', side_effect=track):
-                    result = update.run_worker(stage / update.HELPER, stage, 123, keys=self.keys)
+                    result = update.run_worker(stage / update.HELPER, stage, self.parent, keys=self.keys)
                 for process in processes:
                     process.wait(timeout=10)
                 processes.clear()
                 self.assertEqual(result, 0 if healthy else 1)
                 self.assertEqual(self.original.read_bytes(), self.payload if healthy else old)
-                self.assertEqual({entry.name: entry.read_bytes() for entry in self.data.iterdir()}, snapshot)
+                self.assertEqual(self.profile_snapshot(), snapshot)
 
 
 if __name__ == '__main__':

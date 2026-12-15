@@ -1,12 +1,12 @@
-# 慢一点 · 健康习惯 V2.3.1（试用版，正式更新渠道）
+# 慢一点 · 健康习惯
 
-## Windows 桌面版 P01 验收
+## Windows 桌面版 P02 验收
 
 从 [统一人工验收入口](交接/人工验收入口.md) 启动本地候选版。它使用 Windows 的 Microsoft Edge WebView2 Runtime，并把验收用记录保存在独立的临时目录。
 
 启动默认显示折叠浮窗。展开可控制计时、打开工作台、隐藏浮窗或退出应用。关闭工作台和隐藏浮窗都保留计时服务。托盘可恢复浮窗和退出应用。显式退出、锁屏和休眠暂停未完成计时，重开后可继续。
 
-正式使用的数据路径仍是 `%LOCALAPPDATA%\SlowlyHealthDesktop\data\health.json`。可在「历史与备份」导入和导出 JSON。「软件更新」支持手动检查和可选启动检查。完整 EXE 更新的正式签名准备见 [桌面更新信任与验收](交接/P01-基线复验与桌面小浮窗主入口建设/桌面更新信任与验收.md)。
+正式使用的数据路径是 `%LOCALAPPDATA%\SlowlyHealthDesktop\data\health.json`。可在「历史与备份」导入和导出 JSON。「软件更新」支持手动检查和可选启动检查。桌面更新读取 `desktop-vX.Y.Z` 发布，下载经过签名校验的完整 EXE，备份数据和配置后重启。发布与密钥操作见 [桌面发布与签名操作](交接/P02-GitHub桌面版持续更新链路建设/桌面发布与签名操作.md)。
 
 在项目根目录打开 PowerShell。本机已准备好开发环境，可以直接使用。
 
@@ -25,14 +25,14 @@ $desktopPython = (Resolve-Path .\.venv\Scripts\python.exe).Path
 修改代码后，用 PowerShell 7 的预览脚本运行独立的临时数据目录。
 
 ```powershell
-pwsh -NoProfile -File .\Preview-P01.ps1 -Python $desktopPython
+pwsh -NoProfile -File .\Preview-P02.ps1 -Python $desktopPython
 ```
 
-通过托盘退出预览后，可以运行回归测试和打包 P01 验收修订 2。构建写入 `dist\P01\rev2\SlowlyHealth.exe`。
+通过托盘退出预览后，可以运行回归测试并打包桌面候选版。
 
 ```powershell
 & $desktopPython -m unittest discover -s tests -v
-.\build-desktop.ps1 -Python $desktopPython -DistPath 'dist\P01\rev2' -WorkPath 'build\P01-rev2'
+.\build-desktop.ps1 -Python $desktopPython -Version '2.4.0' -DistPath 'dist\P02\release\desktop-v2.4.0' -WorkPath 'build\P02-release-240'
 ```
 
 `desktop.py` 管理单实例和本机服务生命周期。`desktop_windows.py` 和 `windows_shell.py` 管理桌面窗口与托盘。`timer_service.py` 持有共享计时状态，`launcher.py` 读写记录，`desktop_update.py` 管理桌面更新。
