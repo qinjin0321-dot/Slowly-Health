@@ -1,4 +1,4 @@
-# 慢一点 · 健康习惯 V2.3.0（试用工程）
+# 慢一点 · 健康习惯 V2.3.1（试用版，正式更新渠道）
 
 基于实际 V2.2 悬浮窗 HTML 改造。保留每日打卡、自定义习惯、身体记录、周历、趋势、工间计时及浮窗。新增固定启动入口、本地独立记录、GitHub Releases 更新与回退。
 
@@ -49,5 +49,9 @@ Slowly-Health/
 
 - 13 项 Python 自动化测试通过（含本机 HTTP API、保存重读、版本冲突、导入备份、模拟 2.4.0 升级和回退、损坏包拒绝、断网、错误来源、非正式版本）。
 - JavaScript 语法检查通过。Chromium 实际页面访问尝试被当前环境策略拒绝（ERR_BLOCKED_BY_ADMINISTRATOR），尚未完成浏览器交互、Windows BAT、NC、桌面画中画或真实 GitHub 发布端到端测试。
-- 未建立真实 GitHub 仓库；测试版本 2.4.0 仅为模拟，不是已发布新版。
+- 已配置专属仓库 qinjin0321-dot/Slowly-Health；真实在线验收结果见 Actions，Windows、NC 和桌面浮窗仍需人工验证。
 - 本工具用于个人记录，不替代眼科或内科评估。
+
+## 6. 本仓库后续发布
+
+源码变更并提交后，在 Actions → Publish web release → Run workflow 发布当前 main 的版本；先更新 app/index.html 中的版本号，禁止覆盖已经发布的标签。旧 Publish.bat 仅用于历史 V2.3.0 初始导入，不用于后续迭代。

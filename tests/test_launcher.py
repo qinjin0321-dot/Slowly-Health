@@ -6,8 +6,9 @@ import launcher as l
 class UpdateTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory(); self.root=Path(self.tmp.name); (self.root/'app').mkdir(); (self.root/'app/index.html').write_bytes(l.BASE.read_bytes()); self.s=l.State(self.root); self.s.configure({'repo':'owner/Slowly-Health','auto':True})
-        self.raw=l.BASE.read_bytes().replace(b'content="2.3.0"',b'content="2.4.0"',1)
-        self.rel={'tag_name':'v2.4.0','draft':False,'prerelease':False,'body':'Test release','assets':[{'name':l.ASSET,'state':'uploaded','browser_download_url':'https://github.com/owner/Slowly-Health/releases/download/v2.4.0/'+l.ASSET,'digest':'sha256:'+hashlib.sha256(self.raw).hexdigest(),'size':len(self.raw)}]}
+        self.base_version=l.html_version(l.BASE.read_bytes()); a,b,c=l.ver(self.base_version); self.next_version=f'{a}.{b}.{c+1}'
+        self.raw=l.BASE.read_bytes().replace(f'content="{self.base_version}"'.encode(),f'content="{self.next_version}"'.encode(),1)
+        self.rel={'tag_name':'v'+self.next_version,'draft':False,'prerelease':False,'body':'Test release','assets':[{'name':l.ASSET,'state':'uploaded','browser_download_url':'https://github.com/owner/Slowly-Health/releases/download/v'+self.next_version+'/'+l.ASSET,'digest':'sha256:'+hashlib.sha256(self.raw).hexdigest(),'size':len(self.raw)}]}
         self.data={'days':{'2026-12-15':{'values':{'h1':2}}},'habits':[{'id':'h1'}],'settings':{'work':30,'rest':5}}
     def tearDown(self): self.tmp.cleanup()
     def check(self):
@@ -20,13 +21,13 @@ class UpdateTests(unittest.TestCase):
         self.s.save({'revision':0,'data':self.data}); self.s.save({'revision':1,'data':self.data,'import':True}); self.assertEqual(len(list(self.s.backups.glob('*.json'))),1)
     def test_upgrade_rollback_keeps_data(self):
         self.s.save({'revision':0,'data':self.data}); self.assertTrue(self.check()['available'])
-        with patch('launcher.read_remote',return_value=self.raw): self.s.install('2.4.0')
-        self.assertEqual(l.State(self.root).info()['version'],'2.4.0'); self.assertEqual(self.s.record['data'],self.data)
-        self.s.rollback(); self.assertEqual(l.State(self.root).info()['version'],'2.3.0'); self.assertEqual(self.s.record['data'],self.data); self.assertEqual(len(list(self.s.backups.glob('*.json'))),2)
+        with patch('launcher.read_remote',return_value=self.raw): self.s.install(self.next_version)
+        self.assertEqual(l.State(self.root).info()['version'],self.next_version); self.assertEqual(self.s.record['data'],self.data)
+        self.s.rollback(); self.assertEqual(l.State(self.root).info()['version'],self.base_version); self.assertEqual(self.s.record['data'],self.data); self.assertEqual(len(list(self.s.backups.glob('*.json'))),2)
     def test_corrupt_download(self):
         self.check()
-        with patch('launcher.read_remote',return_value=b'bad'),self.assertRaises(ValueError): self.s.install('2.4.0')
-        self.assertEqual(self.s.info()['version'],'2.3.0'); self.assertFalse(self.s.pointer.exists())
+        with patch('launcher.read_remote',return_value=b'bad'),self.assertRaises(ValueError): self.s.install(self.next_version)
+        self.assertEqual(self.s.info()['version'],self.base_version); self.assertFalse(self.s.pointer.exists())
     def test_no_digest(self):
         self.rel['assets'][0]['digest']=''
         with self.assertRaises(ValueError): self.check()
@@ -48,5 +49,5 @@ class UpdateTests(unittest.TestCase):
         self.rel['tag_name']='v2.4.0-beta'
         with self.assertRaises(ValueError): self.check()
     def test_same_version(self):
-        self.rel['tag_name']='v2.3.0'; self.assertFalse(self.check()['available'])
+        self.rel['tag_name']='v'+self.base_version; self.assertFalse(self.check()['available'])
 if __name__=='__main__': unittest.main()
