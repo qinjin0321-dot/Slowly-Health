@@ -1,0 +1,55 @@
+name: Publish web release
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: slowly-health-release
+  cancel-in-progress: false
+jobs:
+  release:
+    if: startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test and package
+        run: |
+          python -m unittest discover -s tests -v
+          version="$(python -c 'import launcher; print(launcher.html_version(launcher.BASE.read_bytes()))')"
+          tag="v$version"
+          if [[ "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF_NAME" != "$tag" ]]; then
+            echo "Tag must match HTML version"; exit 1
+          fi
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+          cp app/index.html "$RUNNER_TEMP/slowly-health.html"
+          python - <<'PY'
+          import pathlib,re
+          html=pathlib.Path('app/index.html').read_text('utf-8')
+          pathlib.Path('/tmp/slowly-ui.js').write_text(re.search(r'<script>(.*?)</script>',html,re.S).group(1),'utf-8')
+          PY
+          node --check /tmp/slowly-ui.js
+      - name: Publish new release without replacing existing tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to replace it."
+            exit 1
+          fi
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            gh release create "$TAG" "$RUNNER_TEMP/slowly-health.html" --verify-tag --generate-notes --latest
+          else
+            if git show-ref --verify --quiet "refs/tags/$TAG"; then
+              echo "Tag already exists; use the reviewed tag rather than moving it."
+              exit 1
+            fi
+            gh release create "$TAG" "$RUNNER_TEMP/slowly-health.html" --target "$GITHUB_SHA" --generate-notes --latest
+          fi
