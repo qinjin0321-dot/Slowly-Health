@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>慢一点 · 悬浮计时</title>
+<style>
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  :root {
+    --paper: #f4f8f4; --ink: #243f34; --muted: #516d5f;
+    --accent: #31624a; --soft: #e0eee4; --line: #cbdcd0;
+  }
+  :root.rest {
+    --paper: #fff9f0; --ink: #553d29; --muted: #775a3f;
+    --accent: #82521e; --soft: #f2e5d2; --line: #e6d5bf;
+  }
+  body {
+    margin: 0; background: var(--paper); color: var(--ink);
+    font: 13px/1.4 "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  }
+  .head { display: flex; align-items: center; gap: 4px; padding: 6px 5px; height: 48px; }
+  .expanded .head { padding-inline: 12px; gap: 8px; border-bottom: 1px solid var(--line); }
+  .grab {
+    display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0;
+    min-height: 34px; padding-left: 4px; cursor: move; user-select: none;
+  }
+  .leaf {
+    width: 12px; height: 15px; display: inline-block; flex: none;
+    border-radius: 1px 9px 1px 9px; background: var(--accent); transform: rotate(12deg);
+  }
+  #clock {
+    font: 700 25px/1.1 "Microsoft YaHei UI", sans-serif;
+    font-variant-numeric: tabular-nums; color: var(--accent); white-space: nowrap;
+  }
+  .expanded #clock { font-size: 27px; }
+  button {
+    min-height: 30px; border: 1px solid var(--line); border-radius: 7px;
+    color: var(--accent); background: #fff; padding: 3px 6px;
+    font: inherit; cursor: pointer; white-space: nowrap;
+  }
+  .head button { min-width: 43px; min-height: 32px; }
+  button:hover:not(:disabled) { background: var(--soft); }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  button:disabled { opacity: .55; cursor: default; }
+  button.primary { background: var(--accent); color: white; border-color: var(--accent); }
+  button.primary:hover:not(:disabled) { filter: brightness(1.12); background: var(--accent); }
+  .body { padding: 10px 12px; }
+  .row { display: flex; align-items: center; gap: 6px; }
+  .summary { justify-content: space-between; }
+  .summary strong { font-size: 14px; color: var(--accent); }
+  .summary span, #next { color: var(--muted); font-size: 12px; }
+  progress {
+    display: block; width: 100%; height: 6px; margin: 7px 0;
+    border: 0; border-radius: 8px; overflow: hidden; background: var(--soft);
+  }
+  progress::-webkit-progress-bar { background: var(--soft); }
+  progress::-webkit-progress-value { background: var(--accent); }
+  #next { margin: 0 0 8px; }
+  .controls { margin: 0 0 8px; }
+  .controls button { flex: 1; }
+  #status { min-height: 18px; margin: 0 0 8px; color: var(--accent); font-size: 12px; }
+  footer { justify-content: space-between; }
+  footer .minor { display: flex; gap: 6px; }
+</style>
+</head>
+<body>
+<header class="head">
+  <div class="grab pywebview-drag-region" title="拖动浮窗">
+    <span class="leaf" aria-hidden="true"></span>
+    <strong id="clock" role="timer" aria-label="剩余时间">--:--</strong>
+  </div>
+  <button type="button" class="primary" data-action="toggle" disabled>开始</button>
+  <button type="button" id="expand" aria-controls="details" aria-expanded="false" disabled>展开</button>
+</header>
+<section class="body" id="details" hidden aria-label="悬浮计时控制">
+  <div class="row summary">
+    <strong id="phase">工间计时</strong>
+    <span id="breaks"></span>
+  </div>
+  <progress id="progress" max="100" value="0" aria-label="计时进度"></progress>
+  <p id="next"></p>
+  <div class="row controls">
+    <button type="button" data-action="reset" disabled>重置</button>
+    <button type="button" data-action="switch" title="暂停当前阶段并保留剩余时间" disabled>切到休息</button>
+    <button type="button" data-action="skip" disabled>跳过休息</button>
+  </div>
+  <p id="status" role="status">正在连接计时器…</p>
+  <footer class="row">
+    <div class="minor">
+      <button type="button" id="pin" aria-pressed="true">置顶</button>
+      <button type="button" id="hide" title="从系统托盘可重新显示">隐藏</button>
+      <button type="button" id="exit" title="退出慢一点并暂停计时">退出应用</button>
+    </div>
+    <button type="button" class="primary" id="show-main">打开工作台</button>
+  </footer>
+</section>
+<script>
+  const get = id => document.getElementById(id);
+  const controls = [...document.querySelectorAll('[data-action]')];
+  const toggle = controls[0];
+  const expander = get('expand');
+  let timer = null;
+  let commanding = false;
+  let request = 0;
+  let refreshTimer;
+
+  function setExpanded(expanded) {
+    document.documentElement.classList.toggle('expanded', expanded);
+    get('details').hidden = !expanded;
+    expander.setAttribute('aria-expanded', String(expanded));
+    expander.textContent = expanded ? '收起' : '展开';
+  }
+
+  function render(snapshot) {
+    timer = snapshot;
+    const rest = timer.phase === 'rest';
+    setExpanded(timer.expanded);
+    document.documentElement.classList.toggle('rest', rest);
+    get('clock').textContent = timer.clock;
+    get('phase').textContent = rest ? '休息阶段' : '工作阶段';
+    get('progress').value = timer.progress;
+    get('next').textContent = timer.next;
+    get('breaks').textContent = '今日已休息 ' + timer.breaks + ' 次';
+    const status = get('status');
+    if (status.textContent !== (timer.status || '')) status.textContent = timer.status || '';
+    const label = timer.button || '开始';
+    toggle.textContent = label === '开始计时' ? '开始' : label === '开始休息' ? '休息' : label;
+    toggle.setAttribute('aria-label', label);
+    get('pin').setAttribute('aria-pressed', String(timer.topmost));
+    get('pin').textContent = timer.topmost ? '取消置顶' : '置顶';
+    document.querySelector('[data-action=switch]').textContent = rest ? '切到工作' : '切到休息';
+    controls.forEach(button => { button.disabled = button.dataset.action === 'skip' && !rest; });
+    expander.disabled = false;
+  }
+
+  function schedule() {
+    clearTimeout(refreshTimer);
+    refreshTimer = setTimeout(refresh, 850);
+  }
+
+  async function refresh() {
+    if (commanding) return;
+    const current = ++request;
+    try {
+      const snapshot = await window.pywebview.api.snapshot();
+      if (current === request) render(snapshot);
+    } catch {
+      if (current === request) get('status').textContent = '暂时无法同步计时器。';
+    } finally {
+      if (current === request) schedule();
+    }
+  }
+
+  async function act(action) {
+    if (commanding) return;
+    commanding = true;
+    request += 1;
+    clearTimeout(refreshTimer);
+    try {
+      const snapshot = await action(window.pywebview.api);
+      render(snapshot || await window.pywebview.api.snapshot());
+    } catch {
+      get('status').textContent = '操作未完成，请稍后再试。';
+    } finally {
+      commanding = false;
+      schedule();
+    }
+  }
+
+  for (const button of controls) {
+    button.addEventListener('click', () => act(api => api.command(button.dataset.action, timer?.seq)));
+  }
+
+  expander.addEventListener('click', () => act(async api => {
+    await api.set_expanded(expander.getAttribute('aria-expanded') !== 'true');
+  }));
+  get('pin').addEventListener('click', () => act(async api => { await api.toggle_topmost(); }));
+  get('hide').addEventListener('click', async () => {
+    if (await window.pywebview.api.hide_float() === false) get('status').textContent = '托盘暂不可用，小浮窗保持显示。';
+  });
+  get('show-main').addEventListener('click', async () => {
+    try {
+      await window.pywebview.api.show_main();
+    } catch {
+      get('status').textContent = '暂时无法打开工作台。';
+    }
+  });
+  get('exit').addEventListener('click', () => window.pywebview.api.exit_application());
+  window.addEventListener('pywebviewready', refresh, {once: true});
+</script>
+</body>
+</html>

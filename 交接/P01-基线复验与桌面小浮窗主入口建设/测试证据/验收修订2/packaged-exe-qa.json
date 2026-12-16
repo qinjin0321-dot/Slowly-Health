@@ -1,0 +1,54 @@
+{
+  "status": "pass",
+  "executable": "dist/P01/rev2/SlowlyHealth.exe",
+  "sha256": "8046d894fc35d74068031200817b00f35a99b4b058933551f548149e07a517cb",
+  "profile": "isolated synthetic profile under %TEMP%",
+  "started": "2026-12-15T08:15:40.428Z",
+  "methods": [
+    "isolated Windows EXE processes",
+    "test-only loopback WebView2 CDP",
+    "read-only native HWND visibility"
+  ],
+  "limits": "Screenshots show WebView content. Native focus and physical display behavior require separate evidence.",
+  "checks": [
+    {
+      "name": "Cold start creates only the collapsed float",
+      "result": "pass",
+      "clock": "30:00"
+    },
+    {
+      "name": "Expand, start and open workbench synchronized with the float",
+      "result": "pass",
+      "float": "29:59",
+      "workbench": "29:58"
+    },
+    {
+      "name": "Switch between windows retains in-progress work and displays a clear status",
+      "result": "pass",
+      "resumed": "29:58"
+    },
+    {
+      "name": "Second executable wakes the original float after hiding it",
+      "result": "pass",
+      "target": "D36631BBE8C764556C51794917D7D457",
+      "handle": "5644428"
+    },
+    {
+      "name": "Explicit exit closes the application with a saved paused timer",
+      "result": "pass",
+      "clock": "29:48"
+    },
+    {
+      "name": "Reopen retains the exact paused countdown",
+      "result": "pass",
+      "clock": "29:48"
+    }
+  ],
+  "screenshots": [
+    "截图/验收修订2/01-collapsed-float.png",
+    "截图/验收修订2/02-expanded-float.png",
+    "截图/验收修订2/03-workbench.png",
+    "截图/验收修订2/05-stage-switch-feedback.png"
+  ],
+  "finished": "2026-12-15T08:16:12.251Z"
+}

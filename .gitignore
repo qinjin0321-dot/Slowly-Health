@@ -9,3 +9,7 @@ __pycache__/
 .env
 *.db
 *.sqlite*
+/.venv/
+/build/
+/dist/
+/SlowlyHealth.spec
