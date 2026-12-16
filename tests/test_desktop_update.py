@@ -92,8 +92,9 @@ try {
     def setUp(self):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        self.install = Path(directory.name) / 'install'
-        self.data = Path(directory.name) / 'profile'
+        root = Path(directory.name).resolve()
+        self.install = root / 'install'
+        self.data = root / 'profile'
         self.install.mkdir()
         self.data.mkdir()
         self.original = self.install / update.EXE_NAME
