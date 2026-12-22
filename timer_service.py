@@ -70,11 +70,12 @@ class TimerService:
             self.anchor_ms, self.anchor_tick = wall_ms, tick
         return max(wall_ms, effective)
 
-    def _read(self):
-        raw = self.state.record.get('timer')
+    def _read(self, record=None):
+        record = self.state.record if record is None else record
+        raw = record.get('timer')
         if raw is None:
             return {
-                'phase': 'work', 'remaining': minutes(self.state.record['data'], 'work') * 60,
+                'phase': 'work', 'remaining': minutes(record['data'], 'work') * 60,
                 'deadline': None, 'seq': 0, 'message': '', 'event': None, 'parkedRemaining': None,
             }
         if not isinstance(raw, dict):
@@ -98,6 +99,7 @@ class TimerService:
         if type(parked) not in (int, float) or not 0 < parked <= MAX_MINUTES[other_phase(phase)] * 60:
             parked = None
         return {
+            **{key: value for key, value in raw.items() if key != 'running'},
             'phase': phase, 'remaining': remaining,
             'deadline': round(deadline) if deadline is not None else None,
             'seq': seq, 'message': str(raw.get('message', ''))[:200],
@@ -199,6 +201,17 @@ class TimerService:
             now = self._now()
             return self._view(self._advance(now), now)
 
+    def preview(self):
+        with self.state.lock:
+            return self._view(self._read(), self._now())
+
+    def prepare_data_restore(self, record):
+        timer = self._read(record)
+        # A backup may contain a running timer. Keep its saved phase and time
+        # without replaying an old deadline or awarding a rest on restore.
+        return {**timer, 'deadline': None, 'seq': max(timer['seq'], self._read()['seq']) + 1,
+                'event': None, 'message': '已从备份恢复，计时暂停。'}
+
     def command(self, action, seq=None):
         if not isinstance(action, str) or action not in ACTIONS or (seq is not None and type(seq) is not int):
             raise ValueError('计时操作格式不正确')
@@ -265,12 +278,14 @@ class TimerService:
             return {**timer, 'seq': timer['seq'] + 1, 'message': '另一阶段时长已更新，下次按新时长计时。'}
         return self.state.record.get('timer')
 
-    def rebase_automatic_credits(self, data, revision):
+    def rebase_automatic_credits(self, data, revision, journal_only_revisions=()):
         current = self.state.record['revision']
         if type(revision) is not int or not 0 <= revision < current:
             return None
         writes = [(number, day) for number, day in self.automatic_writes if number > revision]
-        if len(writes) != current - revision or any(number != revision + offset for offset, (number, _) in enumerate(writes, 1)):
+        allowed = {number for number, _ in writes}
+        allowed.update(number for number in journal_only_revisions if number > revision)
+        if len(allowed) != current - revision:
             return None
         days = []
         for _, day in writes:
@@ -284,9 +299,9 @@ class TimerService:
             try:
                 with self.state.lock:
                     self._advance(self._now())
-            except (OSError, ValueError):
+            except (OSError, ValueError) as error:
                 if not failed:
-                    logging.exception('Could not save a timer transition')
+                    logging.warning('Could not save a timer transition (%s)', type(error).__name__)
                 failed = True
             else:
                 failed = False

@@ -119,6 +119,7 @@ class WindowsShell:
         self._tray = None
         self._menu = None
         self._system_events = None
+        self._editor_previous = None
 
         user32 = ctypes.WinDLL('user32', use_last_error=True)
         self._get_style = user32.GetWindowLongW
@@ -159,14 +160,31 @@ class WindowsShell:
 
     def make_passive(self):
         self.form.StartPosition = self._manual_position
-        flags = self._get_style(self.hwnd, GWL_EXSTYLE)
-        self._set_style(self.hwnd, GWL_EXSTYLE, (flags | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW)
-        self._position(self.hwnd, None, 0, 0, 0, 0,
-                       SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOSIZE | SWP_NOMOVE | SWP_FRAMECHANGED)
+        self._set_float_style(passive=True)
         # The pinned WinForms bridge calls this Python instance method once
         # during creation. Use the native no-activate path for this form only.
         self.form.Shown -= self.form.on_shown
         self.form.Show = self.show_float
+
+    def _set_float_style(self, *, passive):
+        flags = self._get_style(self.hwnd, GWL_EXSTYLE)
+        flags = (flags | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW
+        flags = (flags | WS_EX_NOACTIVATE) if passive else (flags & ~WS_EX_NOACTIVATE)
+        self._set_style(self.hwnd, GWL_EXSTYLE, flags)
+        self._position(self.hwnd, None, 0, 0, 0, 0,
+                       SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOSIZE | SWP_NOMOVE | SWP_FRAMECHANGED)
+
+    def set_editor_input(self, enabled):
+        if enabled:
+            self._editor_previous = self._foreground()
+            self._set_float_style(passive=False)
+            self._set_foreground(self.hwnd)
+            if self._foreground() == self.hwnd:
+                self.form.webview.Focus()
+        else:
+            self._set_float_style(passive=True)
+            self.preserve_focus(self._editor_previous)
+            self._editor_previous = None
 
     def show_float(self):
         previous = self._foreground()
@@ -184,11 +202,11 @@ class WindowsShell:
     def visible(self):
         return bool(self._visible(self.hwnd))
 
-    def hide_on_user_close(self, should_hide):
+    def hide_on_user_close(self, should_hide, hide):
         def on_close(_, event):
             if str(event.CloseReason) == 'UserClosing' and should_hide():
                 event.Cancel = True
-                self.hide_float()
+                hide()
 
         self.form.FormClosing += on_close
 

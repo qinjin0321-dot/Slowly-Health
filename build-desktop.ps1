@@ -25,7 +25,8 @@ try {
     $options = @('--noconfirm', '--onefile', '--windowed', '--distpath', $DistPath,
         '--workpath', $WorkPath, '--specpath', $metaDir, '--name', 'SlowlyHealth',
         '--add-data', "$(Join-Path $PSScriptRoot 'app/index.html'):app",
-        '--add-data', "$(Join-Path $PSScriptRoot 'app/timer-float.html'):app", '--add-data', "${metadata}:.")
+        '--add-data', "$(Join-Path $PSScriptRoot 'app/timer-float.html'):app",
+        '--add-data', "$(Join-Path $PSScriptRoot 'app/vendor'):app/vendor", '--add-data', "${metadata}:.")
     if (Test-Path -LiteralPath $PublicKeyFile -PathType Leaf) {
         $keys = Join-Path $metaDir 'desktop_release_keys.json'
         Copy-Item -LiteralPath $PublicKeyFile -Destination $keys -Force
