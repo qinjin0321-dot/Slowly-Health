@@ -129,9 +129,12 @@ class SharedTimerTests(unittest.TestCase):
         self.assertEqual(completion['event']['kind'], 'rest_complete')
         self.assertEqual(completion['phase'], 'work')
         self.assertEqual(state.record['data']['days'][self.day]['values']['h1'], 1)
+        self.assertEqual(state.record['data']['days'][self.day]['timedRestSeconds'], 300)
         self.assertNotIn('habits', state.record['data'], 'timer replaced default habits on an empty profile')
         self.assertEqual(state.timer_command('skip', started['seq']), completion)
-        self.assertEqual(self.state().timer_snapshot(), completion)
+        reopened = self.state()
+        self.assertEqual(reopened.timer_snapshot(), completion)
+        self.assertEqual(reopened.record['data']['days'][self.day]['timedRestSeconds'], 300)
         self.assertEqual(completion['breaks'], 1)
 
     def test_graceful_and_abnormal_exit_do_not_count_downtime(self):
@@ -209,9 +212,33 @@ class SharedTimerTests(unittest.TestCase):
         new_data = {**original, 'days': {self.day: {**original['days'][self.day], 'note': 'demo'}}}
         result = state.save({'revision': 1, 'data': new_data})
         self.assertEqual(result['restCredits'], [self.day])
-        self.assertEqual(state.record['data']['days'][self.day], {'breaks': 3, 'values': {'h1': 3}, 'note': 'demo'})
+        self.assertEqual(state.record['data']['days'][self.day], {
+            'breaks': 3, 'values': {'h1': 3}, 'note': 'demo', 'timedRestSeconds': 300,
+        })
         with self.assertRaises(ValueError):
             state.save({'revision': 1, 'data': original})
+
+    def test_only_completed_rest_contributes_measured_duration(self):
+        state = self.state()
+        data = {'days': {self.day: {'breaks': 1}}, 'habits': [], 'settings': {'rest': 1}}
+        state.save({'revision': 0, 'data': data})
+        self.assertNotIn('timedRestSeconds', state.record['data']['days'][self.day])
+
+        first = self.start_rest(state)
+        self.advance(25)
+        state.timer_command('pause', first['seq'])
+        self.assertNotIn('timedRestSeconds', state.record['data']['days'][self.day])
+        state.timer_command('start')
+        self.advance(35)
+        state.timer_snapshot()
+
+        data['days'][self.day].update(breaks=3, timedRestSeconds=999)
+        state.save({'revision': state.record['revision'], 'data': data})
+        self.assertEqual(state.record['data']['days'][self.day]['timedRestSeconds'], 60)
+        self.start_rest(state)
+        self.advance(60)
+        state.timer_snapshot()
+        self.assertEqual(state.record['data']['days'][self.day]['timedRestSeconds'], 120)
 
     def test_active_duration_change_resets_timer_without_a_checkin(self):
         state = self.state()

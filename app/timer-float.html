@@ -77,6 +77,44 @@
   #mood-draft-state, #mood-error { margin: 4px 0 0; font-size: 12px; color: var(--muted); }
   #mood-error:empty, #mood-draft-state:empty { display: none; }
   #float-mood-editor .row { flex-wrap: wrap; }
+  #float-tasks {
+    height: calc(100dvh - 68px); min-height: 0; overflow: hidden;
+    display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto; gap: 5px;
+  }
+  #task-count { margin-left: auto; }
+  #task-quick-form { display: grid; gap: 4px; }
+  #task-input {
+    flex: 1; width: 0; min-width: 0; padding: 4px 6px; height: 28px;
+    border: 1px solid var(--line); border-radius: 7px; color: var(--ink); background: white; font: inherit;
+  }
+  #task-input:focus-visible, #task-scroll input:focus-visible, #task-done-summary:focus-visible {
+    outline: 2px solid var(--accent); outline-offset: 1px;
+  }
+  #task-add { min-height: 28px; }
+  .task-priorities { gap: 4px; }
+  .task-priorities button {
+    flex: 1; min-height: 22px; padding: 1px 3px; font-size: 11px;
+    color: var(--task-color); background: var(--task-tint); border-color: transparent;
+  }
+  .task-priorities button:hover:not(:disabled), .task-priorities button[aria-pressed="true"] {
+    background: var(--task-tint); border-color: var(--task-color);
+  }
+  .task-priorities button[aria-pressed="true"] { font-weight: 700; }
+  [data-task-priority="important-urgent"] { --task-color: #a63239; --task-tint: #f9e8e9; }
+  [data-task-priority="neither"] { --task-color: #545d59; --task-tint: #eff1ef; }
+  [data-task-priority="important"] { --task-color: #24684e; --task-tint: #e5f1e9; }
+  [data-task-priority="urgent"] { --task-color: #236699; --task-tint: #e6f0fb; }
+  #task-scroll { overflow-y: auto; min-height: 0; scrollbar-width: thin; padding: 2px 3px; }
+  .task-row {
+    display: flex; align-items: flex-start; gap: 6px; padding: 3px 4px; margin-bottom: 3px;
+    border-left: 3px solid var(--task-color); font-size: 12px; overflow-wrap: anywhere;
+  }
+  .task-row input { flex: none; margin: 1px 0 0; accent-color: var(--accent); }
+  .task-row .task-label { min-width: 0; }
+  #task-done .task-label { color: var(--muted); text-decoration: line-through; }
+  #task-done-summary { cursor: pointer; padding: 2px 0; color: var(--accent); font-size: 12px; }
+  #task-empty, #task-status { margin: 2px 0; color: var(--muted); font-size: 12px; }
+  #task-status { min-height: 15px; margin: 0; }
   .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 </style>
 </head>
@@ -98,6 +136,7 @@
       <span id="mood-count"></span>
     </div>
     <button type="button" id="record-mood" aria-controls="float-mood" aria-expanded="false">记录心情</button>
+    <button type="button" id="today-tasks" aria-controls="float-tasks" aria-expanded="false">今日待办</button>
   </div>
   <progress id="progress" max="100" value="0" aria-label="计时进度"></progress>
   <p id="next"></p>
@@ -144,6 +183,35 @@
     </section>
     <p id="mood-error" role="status"></p>
   </section>
+  <section id="float-tasks" hidden aria-labelledby="float-tasks-title">
+    <div class="row summary">
+      <strong id="float-tasks-title">今日待办</strong>
+      <span id="task-count"></span>
+      <button type="button" id="task-back">返回</button>
+    </div>
+    <div id="task-scroll">
+      <p id="task-empty" hidden>今天还没有待办。</p>
+      <div id="task-active" aria-label="未完成待办"></div>
+      <details id="task-done" hidden>
+        <summary id="task-done-summary"></summary>
+        <div id="task-done-items"></div>
+      </details>
+    </div>
+    <form id="task-quick-form">
+      <div class="row">
+        <label for="task-input" class="visually-hidden">待办名称</label>
+        <input id="task-input" maxlength="100" placeholder="添加待办…" autocomplete="off" aria-describedby="task-status" required>
+        <button type="submit" id="task-add" class="primary">添加</button>
+      </div>
+      <div class="row task-priorities" role="group" aria-label="待办优先级">
+        <button type="button" data-task-priority="important-urgent" aria-pressed="false" aria-label="重要且紧急" title="重要且紧急">重要紧急</button>
+        <button type="button" data-task-priority="neither" aria-pressed="false" aria-label="不重要也不紧急" title="不重要也不紧急">可稍后</button>
+        <button type="button" data-task-priority="important" aria-pressed="true" aria-label="重要但不紧急" title="重要但不紧急">重要</button>
+        <button type="button" data-task-priority="urgent" aria-pressed="false" aria-label="紧急但不重要" title="紧急但不重要">紧急</button>
+      </div>
+    </form>
+    <p id="task-status" role="status"></p>
+  </section>
   <span id="mood-saved" class="visually-hidden" role="status"></span>
 </section>
 <script>
@@ -167,10 +235,22 @@
   let seenRevision;
   const moodBody = get('float-mood-body');
   const moodOptions = [...document.querySelectorAll('[data-mood]')];
+  const taskPanel = get('float-tasks');
+  const taskInput = get('task-input');
+  const taskPriorityButtons = [...document.querySelectorAll('.task-priorities button')];
+  let taskQuadrant = 'important';
+  let taskSnapshot;
+  let taskReading = false;
+  let taskWriting = false;
+  let taskComposing = false;
+  let taskTransition = false;
+  let taskGeneration = 0;
+  let taskAttempt;
 
   function showMood(open) {
+    if (open && !taskPanel.hidden) return;
     get('record-mood').setAttribute('aria-expanded', String(open));
-    get('float-timer').hidden = open;
+    get('float-timer').hidden = open || !taskPanel.hidden;
     get('float-mood').hidden = !open;
     get('supplement-mood').hidden = !lastQuickId || !!moodEditor;
     get('mood-error').textContent = '';
@@ -178,6 +258,7 @@
 
   function setExpanded(expanded) {
     if (!expanded && !get('float-mood').hidden) showMood(false);
+    if (!expanded && !taskPanel.hidden) showTasks(false, false);
     document.documentElement.classList.toggle('expanded', expanded);
     get('details').hidden = !expanded;
     expander.setAttribute('aria-expanded', String(expanded));
@@ -207,6 +288,7 @@
     controls.forEach(button => { button.disabled = button.dataset.action === 'skip' && !rest; });
     expander.disabled = false;
     refreshSharedDraft(timer.revision);
+    refreshTasks();
   }
 
   function schedule() {
@@ -248,6 +330,7 @@
   }
 
   expander.addEventListener('click', () => act(async api => {
+    if (taskTransition) return;
     const expand = expander.getAttribute('aria-expanded') !== 'true';
     if (expand || await closeMoodEditor()) await api.set_expanded(expand);
   }));
@@ -276,6 +359,183 @@
     const random = crypto.getRandomValues(new Uint8Array(16));
     return Array.from(random, value => value.toString(16).padStart(2, '0')).join('');
   }
+
+  function showTasks(open, focus = true) {
+    taskGeneration += 1;
+    taskPanel.hidden = !open;
+    get('today-tasks').setAttribute('aria-expanded', String(open));
+    get('float-timer').hidden = open || !get('float-mood').hidden;
+    if (open) {
+      get('task-done').open = false;
+      get('task-scroll').scrollTop = 0;
+      if (focus) (taskWriting ? get('task-back') : taskInput).focus({preventScroll: true});
+      refreshTasks(true);
+    } else if (focus) {
+      get('today-tasks').focus({preventScroll: true});
+    }
+  }
+
+  async function changeTaskView(open) {
+    if (taskTransition || commanding) return;
+    taskTransition = true;
+    try {
+      if (!await window.pywebview.api.set_task_editing(open)) throw new Error();
+      showTasks(open);
+    } catch {
+      get(open ? 'status' : 'task-status').textContent = '暂时无法切换今日待办，请重试。';
+    } finally {
+      taskTransition = false;
+    }
+  }
+
+  function taskDay() {
+    const date = new Date();
+    return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map(value => String(value).padStart(2, '0')).join('-');
+  }
+
+  async function taskRequest(action, payload) {
+    let response;
+    try {
+      response = await window.pywebview.api.plan(action, payload);
+    } catch {
+      throw new Error('暂时无法连接今日待办，请重试。');
+    }
+    if (!response?.ok || !response.data) throw new Error(response?.error || '今日待办暂时不可用，请重试。');
+    return response.data;
+  }
+
+  function taskRow(item) {
+    const row = document.createElement('label');
+    row.className = 'task-row';
+    row.dataset.taskPriority = item.quadrant;
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.dataset.taskId = item.id;
+    box.checked = item.done;
+    box.disabled = taskWriting;
+    const title = document.createElement('span');
+    title.className = 'task-label';
+    title.textContent = item.title;
+    const priority = document.createElement('span');
+    priority.className = 'visually-hidden';
+    const option = taskPriorityButtons.find(button => button.dataset.taskPriority === item.quadrant);
+    priority.textContent = option ? '，' + option.getAttribute('aria-label') : '';
+    box.addEventListener('change', async () => {
+      box.checked = item.done;
+      await writeTask('complete', {id: item.id, version: item.version, done: !item.done},
+        item.done ? '已恢复为未完成。' : '已完成。', item.id);
+    });
+    row.append(box, title, priority);
+    return row;
+  }
+
+  function renderTasks(data, focusId = document.activeElement?.dataset.taskId) {
+    const list = get('task-scroll');
+    const scrollTop = list.scrollTop;
+    const pending = data.items.filter(item => !item.done);
+    const completed = data.items.filter(item => item.done);
+    get('task-count').textContent = `完成 ${data.stats.done} / ${data.stats.total}`;
+    get('task-empty').hidden = data.items.length > 0;
+    get('task-active').replaceChildren(...pending.map(taskRow));
+    get('task-done-summary').textContent = `已完成（${completed.length}）`;
+    const done = get('task-done');
+    done.hidden = !completed.length;
+    if (!completed.length) done.open = false;
+    get('task-done-items').replaceChildren(...completed.map(taskRow));
+    list.scrollTop = scrollTop;
+    if (focusId && !taskPanel.hidden) {
+      const target = [...list.querySelectorAll('input')].find(box => box.dataset.taskId === focusId);
+      const fallback = list.querySelector('#task-active input') || (done.hidden ? taskInput : get('task-done-summary'));
+      (target?.getClientRects().length ? target : fallback).focus({preventScroll: true});
+    }
+  }
+
+  async function refreshTasks(force = false) {
+    if (taskPanel.hidden || taskWriting || taskReading) return;
+    if (!force && taskSnapshot?.date === taskDay() && taskSnapshot.revision === timer?.planRevision) return;
+    const generation = taskGeneration;
+    taskReading = true;
+    try {
+      const data = await taskRequest('list', {});
+      if (generation !== taskGeneration) return;
+      taskSnapshot = data;
+      renderTasks(data);
+    } catch (error) {
+      if (generation === taskGeneration && !get('task-status').textContent) get('task-status').textContent = error.message;
+    } finally {
+      taskReading = false;
+    }
+  }
+
+  function setTaskControls(busy) {
+    taskInput.readOnly = busy;
+    get('task-add').disabled = busy;
+    for (const button of taskPriorityButtons) button.disabled = busy;
+    for (const box of get('task-scroll').querySelectorAll('input')) box.disabled = busy;
+  }
+
+  async function writeTask(action, payload, message, focusId) {
+    if (taskWriting) return false;
+    taskWriting = true;
+    taskGeneration += 1;
+    setTaskControls(true);
+    get('task-status').textContent = '';
+    let updated;
+    try {
+      updated = await taskRequest(action, payload);
+      taskSnapshot = updated;
+      get('task-status').textContent = message;
+    } catch (error) {
+      taskSnapshot = undefined;
+      get('task-status').textContent = error.message;
+    } finally {
+      taskWriting = false;
+      setTaskControls(false);
+    }
+    if (updated) renderTasks(updated, focusId);
+    else if (!taskPanel.hidden) refreshTasks();
+    return Boolean(updated);
+  }
+
+  get('today-tasks').addEventListener('click', () => changeTaskView(true));
+  get('task-back').addEventListener('click', () => changeTaskView(false));
+  window.resetFloatTaskView = () => showTasks(false, false);
+  taskInput.addEventListener('compositionstart', () => { taskComposing = true; });
+  taskInput.addEventListener('compositionend', () => { taskComposing = false; });
+  taskInput.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && (event.isComposing || taskComposing || event.keyCode === 229)) event.preventDefault();
+  });
+  function selectTaskQuadrant(quadrant) {
+    taskQuadrant = quadrant;
+    for (const option of taskPriorityButtons) {
+      option.setAttribute('aria-pressed', String(option.dataset.taskPriority === quadrant));
+    }
+  }
+  for (const button of taskPriorityButtons) {
+    button.addEventListener('click', () => {
+      selectTaskQuadrant(button.dataset.taskPriority);
+      taskInput.focus({preventScroll: true});
+    });
+  }
+  get('task-quick-form').addEventListener('submit', async event => {
+    event.preventDefault();
+    if (taskWriting || taskComposing) return;
+    const title = taskInput.value.trim();
+    if (!title) {
+      get('task-status').textContent = '请输入待办名称。';
+      taskInput.focus({preventScroll: true});
+      return;
+    }
+    if (taskAttempt?.title !== title || taskAttempt.quadrant !== taskQuadrant) {
+      taskAttempt = {title, quadrant: taskQuadrant, requestId: newRequestId()};
+    }
+    if (await writeTask('add', taskAttempt, '已添加待办。')) {
+      taskAttempt = undefined;
+      taskInput.value = '';
+      selectTaskQuadrant('important');
+    }
+    if (!taskPanel.hidden) taskInput.focus({preventScroll: true});
+  });
 
   function reportMoodSaved() {
     get('mood-saved').textContent = '已记录';

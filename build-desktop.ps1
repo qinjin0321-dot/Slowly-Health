@@ -26,6 +26,11 @@ try {
         '--workpath', $WorkPath, '--specpath', $metaDir, '--name', 'SlowlyHealth',
         '--add-data', "$(Join-Path $PSScriptRoot 'app/index.html'):app",
         '--add-data', "$(Join-Path $PSScriptRoot 'app/timer-float.html'):app",
+        '--add-data', "$(Join-Path $PSScriptRoot 'app/health-workbench.js'):app",
+        '--add-data', "$(Join-Path $PSScriptRoot 'app/health-workbench.css'):app",
+        '--add-data', "$(Join-Path $PSScriptRoot 'app/health-reports.js'):app",
+        '--add-data', "$(Join-Path $PSScriptRoot 'app/daily-plan.js'):app",
+        '--add-data', "$(Join-Path $PSScriptRoot 'app/daily-plan.css'):app",
         '--add-data', "$(Join-Path $PSScriptRoot 'app/vendor'):app/vendor", '--add-data', "${metadata}:.")
     if (Test-Path -LiteralPath $PublicKeyFile -PathType Leaf) {
         $keys = Join-Path $metaDir 'desktop_release_keys.json'

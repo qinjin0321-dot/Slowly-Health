@@ -11,6 +11,8 @@ import tempfile
 import time
 from uuid import uuid4
 
+import daily_plan
+import health_profile
 import mood_journal
 
 
@@ -76,9 +78,13 @@ def _validate(record):
             raise StorageError('习惯历史格式不正确。')
         if any(not isinstance(day, dict) for day in data.get('days', {}).values()):
             raise StorageError('每日历史记录格式不正确。')
-        if mood_journal.KEY in data:
+        for key, check in ((mood_journal.KEY, mood_journal.validate_journal),
+                           (health_profile.KEY, health_profile.validate_profile),
+                           (daily_plan.KEY, daily_plan.validate_plan)):
+            if key not in data:
+                continue
             try:
-                mood_journal.validate_journal(data[mood_journal.KEY])
+                check(data[key])
             except ValueError as error:
                 raise StorageError(str(error)) from None
     if record.get('timer') is not None and not isinstance(record['timer'], dict):
@@ -120,10 +126,11 @@ def _legacy_bytes(record):
 
 def _unknown_fields(record):
     data = record['data'] or {}
-    known_day = HEALTH_FIELDS | {'values', 'habits', 'breaks', 'warm', 'legacyWarm', 'legacyBreakCheck'}
+    known_day = HEALTH_FIELDS | {'values', 'habits', 'breaks', 'timedRestSeconds', 'warm', 'legacyWarm', 'legacyBreakCheck'}
     groups = {
         'envelope': len(set(record) - {'revision', 'data', 'timer'}),
-        'profile': len(set(data) - {'days', 'habits', 'settings', 'care', mood_journal.KEY}),
+        'profile': len(set(data) - {'days', 'habits', 'settings', 'care', mood_journal.KEY,
+                                    health_profile.KEY, daily_plan.KEY}),
         'habits': sum(len(set(habit) - HABIT_FIELDS) for habit in data.get('habits', []) if isinstance(habit, dict)),
         'days': sum(len(set(day) - known_day) for day in data.get('days', {}).values()),
         'settings': len(set(data.get('settings', {})) - {'work', 'rest', 'sound'}),
@@ -436,6 +443,8 @@ class DatabaseStore:
         if mirror['revision'] < record['revision']:
             raise StorageError('兼容记录比数据库旧，已保留两份记录。请使用数据备份恢复。')
         restored_data = mood_journal.preserve_existing(mirror['data'], record['data'])
+        restored_data = health_profile.preserve_existing(restored_data, record['data'])
+        restored_data = daily_plan.preserve_existing(restored_data, record['data'])
         repaired_projection = restored_data is not mirror['data']
         if repaired_projection:
             mirror = {**mirror, 'data': restored_data}

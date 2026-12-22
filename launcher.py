@@ -4,8 +4,10 @@ from collections import deque
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError, URLError
+import daily_plan
+import health_profile
 import mood_journal
-from timer_service import TimerService
+from timer_service import TimerService, preserve_rest_durations
 
 try:
     import certifi
@@ -165,6 +167,14 @@ class State:
         self._desktop_update_pending = False
         self._validating_startup = validating_startup
         self.mood_only_revisions = deque(maxlen=64)
+        self.health_only_revisions = deque(maxlen=64)
+        self.plan_only_revisions = deque(maxlen=64)
+        self.plan_notice_file = self.runtime / 'planning-reminder.json'
+        try:
+            notice = load(self.plan_notice_file, {}) if sqlite_enabled else {}
+            self._last_planning_notice = notice.get('date') if isinstance(notice, dict) else None
+        except (OSError, ValueError):
+            self._last_planning_notice = None
         self.timer_enabled = timer_enabled or shared_timer
         self.base_version = html_version(self.base.read_bytes())
         self.active = {'current': self.base_version, 'previous': None}
@@ -207,6 +217,8 @@ class State:
         if self.data_management is not None:
             details['dataManagement'] = True
             details['moodJournal'] = True
+            details['healthProfile'] = True
+            details['dailyPlan'] = True
         return details
     def backup(self,reason):
         if self.data.exists():
@@ -275,6 +287,47 @@ class State:
             return None
         return mood_journal.operation(self, action, payload)
 
+    def health_operation(self, action, payload):
+        if self.data_management is None:
+            return None
+        with self.lock:
+            result = health_profile.operation(self, action, payload)
+            if action == 'day' and result is not None:
+                result['plan'] = daily_plan.day_stats(self.record['data'] or {}, result['date'])
+            return result
+
+    def plan_operation(self, action, payload):
+        if self.data_management is None:
+            return None
+        return daily_plan.operation(self, action, payload)
+
+    def float_plan_operation(self, action, payload):
+        if self.data_management is None:
+            raise ValueError('今日待办需要桌面档案。')
+        return daily_plan.float_operation(self, action, payload)
+
+    def float_plan_revision(self):
+        with self.lock:
+            return daily_plan.revision(self.record['data'])
+
+    def claim_planning_reminder(self, now=None):
+        with self.lock:
+            if self.data_management is None or self.update_pending:
+                return False
+            settings = daily_plan.plan_settings(self.record['data'] or {})
+            if not settings['enabled']:
+                return False
+            now = now or dt.datetime.now()
+            day, minute = now.date().isoformat(), now.strftime('%H:%M')
+            if day == self._last_planning_notice or not settings['start'] <= minute < settings['end']:
+                return False
+            self._last_planning_notice = day
+            try:
+                dump(self.plan_notice_file, {'date': day})
+            except OSError:
+                pass
+            return True
+
     def mood_count_today(self):
         with self.lock:
             today = dt.date.today().isoformat()
@@ -293,14 +346,20 @@ class State:
             if payload.get('revision') != self.record['revision']:
                 merged = None
                 if self.timer and not importing:
-                    merged = self.timer.rebase_automatic_credits(data, payload.get('revision'), self.mood_only_revisions)
+                    domain_revisions = (*self.mood_only_revisions, *self.health_only_revisions,
+                                        *self.plan_only_revisions)
+                    merged = self.timer.rebase_automatic_credits(data, payload.get('revision'), domain_revisions)
                 if merged is None:
                     raise ValueError('记录已在其他页面修改，请先导出当前记录，再刷新页面')
                 data, credits = merged
             if self.data_management is not None:
                 data = mood_journal.preserve_existing(data, self.record['data'], replace=False)
+                data = health_profile.preserve_existing(data, self.record['data'], replace=False)
+                data = daily_plan.preserve_existing(data, self.record['data'], replace=False)
             timer = self.record.get('timer')
             if self.timer is not None:
+                if not importing:
+                    data = preserve_rest_durations(data, self.record['data'])
                 timer = self.timer.settings_transition(data, importing)
             elif self.timer_enabled and 'timer' in payload:
                 timer = validate_timer(payload['timer'])
@@ -434,6 +493,11 @@ class State:
 class Handler(BaseHTTPRequestHandler):
     vendor_assets = {'/vendor/quill.js': 'text/javascript; charset=utf-8',
                      '/vendor/quill.snow.css': 'text/css; charset=utf-8'}
+    workbench_assets = {'/health-workbench.js': 'text/javascript; charset=utf-8',
+                     '/health-workbench.css': 'text/css; charset=utf-8',
+                     '/health-reports.js': 'text/javascript; charset=utf-8',
+                     '/daily-plan.js': 'text/javascript; charset=utf-8',
+                     '/daily-plan.css': 'text/css; charset=utf-8'}
 
     def log_message(self,*args): pass
     def send(self,status,data,ctype='application/json; charset=utf-8'):
@@ -451,6 +515,11 @@ class Handler(BaseHTTPRequestHandler):
                 if asset.is_file():
                     return self.send(200, asset.read_bytes(), self.vendor_assets[self.path])
                 return self.send(404, {'error': '未找到编辑器资源'})
+            if self.path in self.workbench_assets:
+                asset = s.base.parent / self.path[1:]
+                if asset.is_file():
+                    return self.send(200, asset.read_bytes(), self.workbench_assets[self.path])
+                return self.send(404, {'error': '未找到工作台资源'})
             if self.path == '/api/ping':
                 return self.send(200, {'service': s.service, 'root_id': s.root_id})
             if self.path == '/api/timer' and s.timer is not None:
@@ -463,8 +532,9 @@ class Handler(BaseHTTPRequestHandler):
                     record = {
                         **s.record, 'token': s.token, 'service': s.service, 'root_id': s.root_id, **s.info(),
                     }
-                    if s.data_management is not None and mood_journal.KEY in (record.get('data') or {}):
-                        record['data'] = {key: value for key, value in record['data'].items() if key != mood_journal.KEY}
+                    private = {mood_journal.KEY, health_profile.KEY, daily_plan.KEY}
+                    if s.data_management is not None and private.intersection(record.get('data') or {}):
+                        record['data'] = {key: value for key, value in record['data'].items() if key not in private}
                     if snapshot is not None:
                         record.update(sharedTimer=True, timer=snapshot)
                     elif s.timer_enabled:
@@ -501,6 +571,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, result) if result is not None else self.send(404, {'error': '未找到'})
             if self.path.startswith('/api/mood/'):
                 result = s.mood_operation(self.path.removeprefix('/api/mood/'), p)
+                return self.send(200, result) if result is not None else self.send(404, {'error': '未找到'})
+            if self.path.startswith('/api/health/'):
+                result = s.health_operation(self.path.removeprefix('/api/health/'), p)
+                return self.send(200, result) if result is not None else self.send(404, {'error': '未找到'})
+            if self.path.startswith('/api/plan/'):
+                result = s.plan_operation(self.path.removeprefix('/api/plan/'), p)
                 return self.send(200, result) if result is not None else self.send(404, {'error': '未找到'})
             operations = {
                 '/api/config': lambda: s.configure(p), '/api/check': s.check,

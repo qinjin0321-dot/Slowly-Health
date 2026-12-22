@@ -10,6 +10,8 @@ from typing import NamedTuple
 
 from data_backup import DataBackups
 from data_store import DatabaseStore, StorageError, decode_legacy, summarize_record
+import daily_plan
+import health_profile
 import mood_journal
 
 
@@ -146,7 +148,7 @@ class DataManagement:
             raise ValueError('文件含无法读取的文本。') from None
         data = record['data']
         if (data is not None and not {'days', 'settings', 'habits'} <= data.keys()
-                and mood_journal.KEY not in data):
+                and not {mood_journal.KEY, health_profile.KEY, daily_plan.KEY}.intersection(data)):
             raise ValueError('请选用「完整导出 JSON」生成的文件。')
         return self._set_preview({'id': 'portable-json', 'reason': 'portable', 'format': 'json'}, record, record)
 
@@ -159,6 +161,14 @@ class DataManagement:
             message += ' 所选备份包含心情日记，也会恢复其中的日记。'
         elif mood_journal.KEY in (self.state.record['data'] or {}):
             message += ' 所选备份没有心情日记，现有日记会保留。'
+        if health_profile.KEY in (record['data'] or {}):
+            message += ' 所选备份包含自定义健康档案，也会恢复其中的指标和记录。'
+        elif health_profile.KEY in (self.state.record['data'] or {}):
+            message += ' 所选备份没有自定义健康档案，现有指标和记录会保留。'
+        if daily_plan.KEY in (record['data'] or {}):
+            message += ' 所选备份包含日程，也会恢复其中的日程和规划设置。'
+        elif daily_plan.KEY in (self.state.record['data'] or {}):
+            message += ' 所选备份没有日程，现有日程和规划设置会保留。'
         return {**metadata, 'token': token, 'stats': record_stats(record), 'message': message}
 
     def restore(self, identifier, token):
@@ -176,10 +186,16 @@ class DataManagement:
             _, _, record = self.backups.preview(identifier, expected_digest=expected.source)
         data = mood_journal.preserve_existing(record['data'], self.state.record['data'])
         data = mood_journal.invalidate_draft_tokens(data)
+        data = health_profile.preserve_existing(data, self.state.record['data'])
+        data = health_profile.refresh_restore_versions(data, self.state.record['data'])
+        data = daily_plan.preserve_existing(data, self.state.record['data'])
+        data = daily_plan.refresh_restore_versions(data, self.state.record['data'])
         restored = dict(record, data=data, revision=self.state.record['revision'] + 1,
                         timer=self.state.timer.prepare_data_restore(record))
         self.backups.create('before-restore')
         self.state.persist_record(restored)
         self.state.timer.automatic_writes.clear()
         self.state.mood_only_revisions.clear()
+        self.state.health_only_revisions.clear()
+        self.state.plan_only_revisions.clear()
         return {'ok': True, 'message': '已恢复选定备份。恢复前的当前记录已另行备份。'}

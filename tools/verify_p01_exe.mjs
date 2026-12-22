@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
+import { verifyDiary } from './verify_p04_journal.mjs';
+import { verifyHealth } from './verify_p05_health.mjs';
 
 // Node 20 uses: node --experimental-websocket tools/verify_p01_exe.mjs --out <directory>
 const { values } = parseArgs({ options: {
@@ -15,6 +17,16 @@ const { values } = parseArgs({ options: {
   screenshots: { type: 'string' },
   'official-update': { type: 'boolean' },
   'stage-switch': { type: 'boolean' },
+  'journal-baseline': { type: 'string' },
+  'journal-linkage': { type: 'boolean' },
+  'journal-rich': { type: 'boolean' },
+  'journal-previous': { type: 'string' },
+  health: { type: 'boolean' },
+  'health-baseline': { type: 'string' },
+  'health-refinements': { type: 'boolean' },
+  'p05-round3': { type: 'boolean' },
+  'p05-float-plan': { type: 'boolean' },
+  'p05-instance': { type: 'boolean' },
 } });
 
 if (process.platform !== 'win32' || typeof WebSocket !== 'function') {
@@ -23,10 +35,13 @@ if (process.platform !== 'win32' || typeof WebSocket !== 'function') {
 
 const exe = await realpath(values.exe);
 const parent = await realpath(tmpdir());
-const profile = await mkdtemp(path.join(parent, 'slowly-p01-exe-qa-'));
-const out = path.resolve(values.out || `${profile}-evidence`);
+const root = await mkdtemp(path.join(parent, values['p05-instance'] ? 'slowly-r4-instance-' : 'slowly-p01-exe-qa-'));
+const profile = values['p05-instance'] ? path.join(root, 'acceptance-a') : root;
+const out = path.resolve(values.out || `${root}-evidence`);
+const scope = values['p05-instance'] ? randomBytes(16).toString('hex') : null;
 const owned = new Set();
 const connections = new Set();
+let browserInstance = 0;
 const report = {
   status: 'running',
   executable: exe,
@@ -67,13 +82,18 @@ async function localPort() {
   return port;
 }
 
-function start(port) {
-  const child = spawn(exe, ['--data-dir', profile, '--no-update-check'], {
+function start(port, executable = exe, dataDirectory = profile) {
+  const child = spawn(executable, ['--data-dir', dataDirectory, '--no-update-check'], {
     windowsHide: true,
     stdio: 'ignore',
     env: {
       ...process.env,
+      SLOWLY_HEALTH_INSTANCE_ISOLATED: scope ? '' : '1',
+      ...(scope ? { SLOWLY_HEALTH_INSTANCE_TEST_SCOPE: scope } : {}),
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-address=127.0.0.1 --remote-debugging-port=${port}`,
+      // A previous Edge process can outlive its native host on shutdown. Give
+      // each test launch a fresh WebView cache, while retaining the SQLite profile.
+      WEBVIEW2_USER_DATA_FOLDER: path.join(dataDirectory, 'qa-webview', String(++browserInstance)),
     },
   });
   owned.add(child);
@@ -81,10 +101,13 @@ function start(port) {
   return child;
 }
 
-async function processExited(child, timeout = 18000) {
+async function processExited(child, timeout = 18000, expectedCode = 0) {
   await until('the owned executable exited', () => child.launchError || child.exitCode !== null, timeout);
   if (child.launchError) throw child.launchError;
-  assert.equal(child.exitCode, 0, 'EXE exit code');
+  if (child.exitCode !== expectedCode) {
+    const log = await readFile(path.join(profile, 'desktop.log'), 'utf8').catch(() => '');
+    throw new Error(`EXE exited with code ${child.exitCode}${log ? `\n${log.split(/\r?\n/).slice(-12).join('\n')}` : ''}`);
+  }
 }
 
 // WebView2's document visibility need not reflect its native form's visibility.
@@ -160,7 +183,7 @@ function floatPage(item) {
 }
 
 function workbenchPage(item) {
-  return /^http:\/\/127\.0\.0\.1:\d+\/$/.test(item.url);
+  return /^http:\/\/127\.0\.0\.1:\d+\/(?:#mood(?:\/[0-9a-f]{32})?)?$/.test(item.url);
 }
 
 async function connect(port, item) {
@@ -216,6 +239,7 @@ async function connect(port, item) {
   return {
     call,
     evaluate,
+    close: () => ws.close(),
     click: selector => evaluate(`(() => {
       const element = document.querySelector(${JSON.stringify(selector)});
       if (!element || element.disabled || !element.getClientRects().length) throw new Error('Unavailable control');
@@ -225,9 +249,7 @@ async function connect(port, item) {
   };
 }
 
-async function launchFloat() {
-  const port = await localPort();
-  const child = start(port);
+async function attachFloat(port, child) {
   const item = await until('only the float is available on cold start', async () => {
     if (child.launchError || child.exitCode !== null) throw child.launchError || new Error(`EXE stopped at ${child.exitCode}`);
     const pages = await listPages(port);
@@ -239,6 +261,11 @@ async function launchFloat() {
     /^[0-9]+:[0-9]{2}$/.test(document.querySelector('#clock').textContent)
   `));
   return { port, child, client, item };
+}
+
+async function launchFloat(executable = exe, dataDirectory = profile) {
+  const port = await localPort();
+  return attachFloat(port, start(port, executable, dataDirectory));
 }
 
 async function clock(client) {
@@ -269,13 +296,14 @@ async function cleanup() {
     });
     await until('test-owned process cleanup finished', () => child.exitCode !== null || child.signalCode !== null, 8000);
   }
-  const resolved = await realpath(profile);
-  if (path.dirname(resolved) === parent && path.basename(resolved).startsWith('slowly-p01-exe-qa-')) {
+  const resolved = await realpath(root);
+  const prefix = scope ? 'slowly-r4-instance-' : 'slowly-p01-exe-qa-';
+  if (path.dirname(resolved) === parent && resolved === root && path.basename(resolved).startsWith(prefix)) {
     await rm(resolved, { recursive: true, force: true, maxRetries: 4, retryDelay: 250 });
   }
 }
 
-try {
+async function verifyTimer() {
   const first = await launchFloat();
   record('Cold start creates only the collapsed float', { clock: (await clock(first.client)).text });
   await screenshot(first.client, '01-collapsed-float.png');
@@ -370,6 +398,28 @@ try {
     if (!String(error.message).includes('target closed')) throw error;
   });
   await processExited(reopened.child);
+}
+
+try {
+  if (values['p05-instance']) {
+    const { verifyInstances } = await import('./verify_p05_instance.mjs');
+    await verifyInstances({ exe, root, profile, start, localPort, attachFloat, launchFloat, processExited,
+      listPages, connect, until, nativeFloat, workbenchPage, screenshot, record });
+  } else if (values['p05-float-plan']) {
+    const { verifyFloatPlan } = await import('./verify_p05_float_plan.mjs');
+    await verifyFloatPlan({ profile, launchFloat, processExited, listPages, connect, until, workbenchPage, screenshot, record });
+  } else if (values.health || values['health-baseline'] || values['health-refinements'] || values['p05-round3']) {
+    const baseline = values['health-baseline'] ? await realpath(values['health-baseline']) : undefined;
+    await verifyHealth({ baseline, refinements: values['health-refinements'], round3: values['p05-round3'], profile, launchFloat,
+      processExited, listPages, connect, until, workbenchPage, screenshot, record });
+  } else if (values['journal-baseline'] || values['journal-linkage'] || values['journal-rich']) {
+    const baseline = values['journal-baseline'] ? await realpath(values['journal-baseline']) : undefined;
+    const previous = values['journal-previous'] ? await realpath(values['journal-previous']) : undefined;
+    await verifyDiary({ baseline, previous, rich: values['journal-rich'], profile, launchFloat,
+      processExited, listPages, connect, until, workbenchPage, screenshot, record });
+  } else {
+    await verifyTimer();
+  }
   report.status = 'pass';
 } catch (error) {
   report.status = 'fail';
