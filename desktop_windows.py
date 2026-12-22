@@ -62,6 +62,7 @@ class DesktopWindows:
         self._expanded = False
         self._mood_editing = False
         self._mood_placement = None
+        self._task_editing = False
         self._exiting = False
         self._save_task = None
         self._done = threading.Event()
@@ -115,6 +116,8 @@ class DesktopWindows:
         initial = self._state.timer_snapshot().get('event')
         last_id = initial['id'] if initial else None
         while not self._done.wait(0.5):
+            if self._state.claim_planning_reminder():
+                self._shell.invoke(lambda: self._shell.notify('现在是你设定的规划时段，可以查看今日日程。'))
             snapshot = self._state.timer_snapshot()
             event = snapshot.get('event')
             if not event or event['id'] == last_id:
@@ -175,6 +178,7 @@ class DesktopWindows:
     def hide_float(self):
         if self._exiting or not self._tray_ready:
             return False
+        self._close_task_view()
         if self._mood_editing:
             if not self.flush_float_draft():
                 return False
@@ -186,6 +190,8 @@ class DesktopWindows:
     def set_expanded(self, expanded):
         if not self._exiting and self._shell is not None:
             self._expanded = expanded
+            if not expanded and self._task_editing:
+                self.set_task_editing(False)
             if not expanded and self._mood_editing:
                 self.set_mood_editing(False)
             else:
@@ -193,7 +199,7 @@ class DesktopWindows:
         return self._expanded
 
     def set_mood_editing(self, enabled):
-        if self._shell is None or self._exiting or (enabled and not self._expanded):
+        if self._shell is None or self._exiting or (enabled and (not self._expanded or self._task_editing)):
             return False
         if self._mood_editing == enabled:
             return True
@@ -218,6 +224,19 @@ class DesktopWindows:
         self._mood_editing = enabled
         return True
 
+    def set_task_editing(self, enabled):
+        shell = self._shell
+        if shell is None or self._exiting or (enabled and (not self._expanded or self._mood_editing)):
+            return False
+        if self._task_editing != enabled:
+            shell.invoke(lambda: shell.set_editor_input(enabled))
+            self._task_editing = enabled
+        return True
+
+    def _close_task_view(self):
+        if self._task_editing and self.set_task_editing(False):
+            self._float.run_js('window.resetFloatTaskView?.()')
+
     def toggle_topmost(self):
         if not self._exiting and self._shell is not None:
             self._topmost = not self._topmost
@@ -226,6 +245,7 @@ class DesktopWindows:
         return self._topmost
 
     def show_main(self, *, mood=False, key='new'):
+        self._close_task_view()
         fragment = ''
         if mood:
             fragment = '#mood' if key == 'new' else '#mood/' + key
@@ -285,17 +305,19 @@ class DesktopWindows:
                 self._allow_main_close = False
                 self._checking_main_close = False
 
-    def flush_workbench(self, workbench=None):
+    def flush_workbench(self, workbench=None, *, switching=False):
         if workbench is None:
             with self._lock:
                 workbench = self._main
         if workbench is None or workbench.events.closed.is_set() or not workbench.events.loaded.is_set():
             return True
-        ready = workbench.evaluate_js('window.flushMoodDraft?.() ?? true')
-        if ready is False:
+        script = 'window.flushDesktopSwitch?.() ?? false' if switching else 'window.flushMoodDraft?.() ?? true'
+        result = workbench.evaluate_js(script)
+        ready = result is True if switching else result is not False
+        if not ready:
             workbench.restore()
             workbench.show()
-        return ready is not False
+        return ready
 
     def flush_float_draft(self):
         if not self._mood_editing or self._float.events.closed.is_set():
@@ -310,12 +332,17 @@ class DesktopWindows:
         self._float.evaluate_js('Promise.resolve(window.flushFloatMoodDraft?.() ?? false)', callback=receive)
         return finished.wait(6) and result[0]
 
-    def exit_application(self):
-        if not self.flush_float_draft() or not self.flush_workbench():
-            return
+    def exit_application(self, *, switching=False):
         with self._lock:
             if self._exiting:
-                return
+                return True
+        if not self.flush_float_draft() or not self.flush_workbench(switching=switching):
+            return False
+        with self._lock:
+            if self._exiting:
+                return True
+            if switching:
+                self._state.timer_command('pause')
             self._exiting = True
             main = self._main
             save_task = self._save_task
@@ -338,6 +365,7 @@ class DesktopWindows:
                 self._float.destroy()
         finally:
             self._exit_complete.set()
+        return True
 
     def wait_for_native_shutdown(self):
         # Closing the last WinForms window ends the UI loop before its caller returns.
@@ -355,7 +383,7 @@ class TimerFloatBridge:
         self._windows._confirm_healthy_startup()
         expanded = self._windows._expanded
         if expanded:
-            result = {**result, 'moodCount': state.mood_count_today()}
+            result = {**result, 'moodCount': state.mood_count_today(), 'planRevision': state.float_plan_revision()}
         return {**result, 'expanded': expanded, 'topmost': self._windows._topmost}
 
     def command(self, action, seq=None):
@@ -386,6 +414,9 @@ class TimerFloatBridge:
     def set_mood_editing(self, enabled):
         return self._windows.set_mood_editing(enabled is True)
 
+    def set_task_editing(self, enabled):
+        return self._windows.set_task_editing(enabled is True)
+
     def mood_editor(self, action, payload):
         if action not in ('float-open', 'float-draft', 'float-save') or not isinstance(payload, dict):
             return {'ok': False, 'error': '无法打开这条日记。'}
@@ -397,6 +428,17 @@ class TimerFloatBridge:
             return {'ok': False, 'error': '本机暂时无法读写日记，请检查数据目录后重试。'}
         if action == 'float-save':
             result = {'id': result['entry']['id']}
+        return {'ok': True, 'data': result}
+
+    def plan(self, action, payload):
+        if action not in ('list', 'add', 'complete') or not isinstance(payload, dict):
+            return {'ok': False, 'error': '今日待办操作不正确。'}
+        try:
+            result = self._windows._state.float_plan_operation(action, payload)
+        except ValueError as error:
+            return {'ok': False, 'error': str(error)}
+        except OSError:
+            return {'ok': False, 'error': '暂时无法读写今日待办，请检查数据目录后重试。'}
         return {'ok': True, 'data': result}
 
     def exit_application(self):

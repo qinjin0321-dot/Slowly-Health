@@ -24,7 +24,7 @@ def minutes(data, phase):
     return int(value) if value.is_integer() and 1 <= value <= MAX_MINUTES[phase] else DEFAULT_MINUTES[phase]
 
 
-def credit_rest(data, day):
+def credit_rest(data, day, *, duration_seconds=None):
     data = {**(data or {})}
     days = {**data.get('days', {})}
     record = {**days.get(day, {'habits': [], 'lids': [], 'warm': False})}
@@ -35,9 +35,38 @@ def credit_rest(data, day):
     count = (previous if math.isfinite(previous) and previous >= 0 else 0) + 1
     record['breaks'] = count
     record['values'] = {**record.get('values', {}), 'h1': count}
+    if duration_seconds is not None:
+        previous_duration = record.get('timedRestSeconds')
+        seconds = previous_duration if type(previous_duration) is int and previous_duration > 0 else 0
+        record['timedRestSeconds'] = seconds + duration_seconds
     days[day] = record
     data['days'] = days
     return data
+
+
+def preserve_rest_durations(incoming, current):
+    """Keep completed timer durations authoritative during a workbench save."""
+    days = incoming['days']
+    measured = {
+        day: row['timedRestSeconds']
+        for day, row in (current or {}).get('days', {}).items()
+        if type(row.get('timedRestSeconds')) is int and row['timedRestSeconds'] > 0
+    }
+    relevant = measured.keys() | {day for day, row in days.items() if isinstance(row, dict) and 'timedRestSeconds' in row}
+    if not relevant:
+        return incoming
+    days = dict(days)
+    for day in relevant:
+        original = days.get(day, {})
+        if not isinstance(original, dict):
+            continue
+        row = dict(original)
+        if day in measured:
+            row['timedRestSeconds'] = measured[day]
+        else:
+            row.pop('timedRestSeconds', None)
+        days[day] = row
+    return {**incoming, 'days': days}
 
 
 def other_phase(phase):
@@ -111,7 +140,8 @@ class TimerService:
         record = {**self.state.record, 'timer': timer}
         if credit is not None:
             record['revision'] += 1
-            record['data'] = credit_rest(record['data'], credit)
+            duration = minutes(record['data'], 'rest') * 60
+            record['data'] = credit_rest(record['data'], credit, duration_seconds=duration)
         self.state.persist_record(record)
         if credit is not None:
             self.automatic_writes.append((record['revision'], credit))

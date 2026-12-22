@@ -120,26 +120,47 @@ class NativeTimerFloatTests(unittest.TestCase):
         self.desktop.set_mood_editing(True)
         results = iter([False, True])
         self.float.evaluate_js.side_effect = lambda _script, callback: callback(next(results))
-        self.desktop.exit_application()
+        self.assertFalse(self.desktop.exit_application())
         self.float.destroy.assert_not_called()
-        self.desktop.exit_application()
+        self.assertTrue(self.desktop.exit_application())
         self.float.destroy.assert_called_once()
 
-    def test_expanded_float_snapshot_adds_only_today_count(self):
+    def test_task_mode_enables_input_only_when_expanded_and_does_not_resize(self):
         bridge = self.webview.create_window.call_args.kwargs['js_api']
-        self.assertNotIn('moodCount', bridge.snapshot())
+        self.assertFalse(bridge.set_task_editing(True))
+        self.assertTrue(bridge.set_expanded(True))
+        self.shell.place.reset_mock()
+
+        self.assertTrue(bridge.set_task_editing(True))
+        self.shell.set_editor_input.assert_called_once_with(True)
+        self.shell.place.assert_not_called()
+        self.assertFalse(bridge.set_mood_editing(True))
+
+        self.assertFalse(bridge.set_expanded(False))
+        self.shell.set_editor_input.assert_called_with(False)
+        self.shell.place.assert_called_once_with((-200, 150), COLLAPSED_SIZE, True)
+
+    def test_expanded_float_snapshot_adds_only_today_count_and_plan_revision(self):
+        bridge = self.webview.create_window.call_args.kwargs['js_api']
+        collapsed = {'clock': '23:42', 'seq': 8, 'expanded': False, 'topmost': True}
+        self.assertEqual(bridge.snapshot(), collapsed)
         self.timer.mood_count_today.assert_not_called()
+        self.timer.float_plan_revision.assert_not_called()
 
         self.assertTrue(bridge.set_expanded(True))
         self.timer.mood_count_today.return_value = 2
+        self.timer.float_plan_revision.return_value = 5
         self.assertEqual(bridge.snapshot(), {'clock': '23:42', 'seq': 8, 'moodCount': 2,
-                                              'expanded': True, 'topmost': True})
+                                              'planRevision': 5, 'expanded': True, 'topmost': True})
         self.timer.mood_count_today.assert_called_once_with()
+        self.timer.float_plan_revision.assert_called_once_with()
         self.timer.mood_operation.assert_not_called()
+        self.timer.float_plan_operation.assert_not_called()
 
         self.assertFalse(bridge.set_expanded(False))
-        self.assertNotIn('moodCount', bridge.snapshot())
+        self.assertEqual(bridge.snapshot(), collapsed)
         self.timer.mood_count_today.assert_called_once_with()
+        self.timer.float_plan_revision.assert_called_once_with()
 
     def test_explicit_exit_pauses_until_the_journal_draft_is_saved(self):
         self.desktop.show_main()
@@ -168,6 +189,24 @@ class NativeTimerFloatTests(unittest.TestCase):
         persisted = json.loads((self.profile / 'desktop-window.json').read_text('utf-8'))
         self.assertEqual(persisted, {'position': [-200, 150], 'topmost': False})
         self.assertFalse(self.desktop.open_timer_float())
+
+    def test_version_switch_requires_workbench_save_and_timer_pause(self):
+        self.desktop.show_main()
+        self.main.events.loaded.fire()
+        self.main.evaluate_js.return_value = False
+        self.assertFalse(self.desktop.exit_application(switching=True))
+        self.main.evaluate_js.assert_called_with('window.flushDesktopSwitch?.() ?? false')
+        self.timer.timer_command.assert_not_called()
+        self.main.evaluate_js.return_value = True
+        self.timer.timer_command.side_effect = OSError('synthetic storage failure')
+        with self.assertRaises(OSError):
+            self.desktop.exit_application(switching=True)
+        self.main.destroy.assert_not_called()
+        self.float.destroy.assert_not_called()
+        self.timer.timer_command.side_effect = None
+        self.assertTrue(self.desktop.exit_application(switching=True))
+        self.timer.timer_command.assert_called_with('pause')
+        self.float.destroy.assert_called_once()
 
     def test_no_tray_means_float_cannot_be_hidden(self):
         self.desktop._tray_ready = False

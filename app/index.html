@@ -27,6 +27,7 @@ body{font-size:14px;line-height:1.5}main{max-width:1280px;height:100vh;height:10
     gap: 10px;
     overflow: auto;
   }
+  .today-workflow { display: grid; gap: 10px; min-width: 0; }
   #page-today :is(.habit-card, .timer-card) {
     max-height: none;
     margin-bottom: 0;
@@ -283,16 +284,108 @@ body{font-size:14px;line-height:1.5}main{max-width:1280px;height:100vh;height:10
 </style>
 <link rel="stylesheet" href="vendor/quill.snow.css">
 <script src="vendor/quill.js"></script>
+<link rel="stylesheet" href="health-workbench.css">
+<script src="health-workbench.js"></script>
+<script src="health-reports.js"></script>
+<link rel="stylesheet" href="daily-plan.css">
+<script src="daily-plan.js"></script>
 </head><body><main><header><div><h1>慢一点</h1><p class="muted" id="appVersion">个人健康习惯 · V2.3.1</p></div><div class="date-tools"><button id="updateOpen">软件更新</button><span class="status" id="globalSave" aria-live="polite"></span><button class="primary" id="openFloat" title="在其他办公软件上方显示计时">↗ 悬浮计时</button><button aria-label="前一天" id="prev">‹</button><input aria-label="记录日期" id="day" type="date"/><button aria-label="后一天" id="next">›</button><button id="today">今天</button></div></header>
 
 
 
-<nav aria-label="功能页签" class="top-tabs" role="tablist"><button aria-controls="page-today" aria-selected="true" data-page="today" id="tab-today" role="tab">今日打卡</button><button aria-controls="page-diary" aria-selected="false" data-page="diary" id="tab-diary" role="tab">身体记录</button><button aria-controls="page-mood" aria-selected="false" data-page="mood" id="tab-mood" role="tab" hidden>心情日记</button><button aria-controls="page-week" aria-selected="false" data-page="week" id="tab-week" role="tab">习惯周历</button><button aria-controls="page-trend" aria-selected="false" data-page="trend" id="tab-trend" role="tab">趋势分析</button><button aria-controls="page-data" aria-selected="false" data-page="data" id="tab-data" role="tab">历史与备份</button><button aria-controls="page-privacy" aria-selected="false" data-page="privacy" id="tab-privacy" role="tab" hidden>数据与隐私</button><button aria-label="返回工间计时" class="timer-shortcut" id="timerShortcut" title="返回工间计时">工间计时 · 30:00</button></nav><div class="brief" id="brief">健康提醒：眼干伴口干、反复不自主闭眼或睁眼困难，请尽快就医。<button id="openCare">查看就医安排 ›</button></div><div aria-labelledby="tab-today" class="page" id="page-today" role="tabpanel"><section class="card habit-card"><div class="row between"><h2>我的习惯</h2><div class="row"><span class="tag" id="habitcount">0 / 7</span><button class="primary" id="addHabit">＋ 新建</button></div></div><div class="bar"><div id="habitbar"></div></div><div class="row" style="margin:8px 0"><select aria-label="分组筛选" id="groupFilter"><option value="">全部分组</option></select><label><input id="showArchived" type="checkbox"/> 显示归档</label><button id="manageGroups" type="button">管理分组</button></div><div id="tasks"></div><small>热敷是可选辅助项，不舒服就跳过。完成度只用于自我记录，不代表疾病改善程度。</small></section><section class="card timer-card"><div class="row between"><h2>工间休息</h2><button id="openFloat2" style="padding:4px 9px;font-size:12px">↗ 打开浮窗</button><span class="tag" id="phase">工作阶段</span></div><div class="timer"><div class="clock" id="clock" role="timer">30:00</div><p class="muted" id="hint">专注工作，记得自然眨眼</p><div class="row" style="margin-top:14px"><button class="primary" id="start">开始计时</button><button id="reset">重置</button><button id="switch">直接休息</button></div><p class="status" id="timerStatus" role="status"></p><p id="floatStatus" class="muted" style="font-size:12px" role="status"></p></div><div class="row between"><label>工作 <input id="work" type="number" min="1" max="180" step="1" value="30" style="width:58px" aria-label="工作分钟"> 分钟</label><label>休息 <input id="rest" type="number" min="1" max="60" step="1" value="5" style="width:58px" aria-label="休息分钟"> 分钟</label><label><input id="sound" type="checkbox"/> 提示音</label></div><div class="bar"><div id="timerbar"></div></div><div class="row between"><div><small>所选日期已休息</small><div><span class="stat" id="breaks">0</span> 次</div></div><div class="row"><button aria-label="撤销一次休息" id="minus">−1</button><button id="plus">手动记一次</button></div></div><details class="guide"><summary>休息时怎么做？</summary><div class="steps"><div class="step"><b>01 · 自然眨眼</b>轻轻完整眨几次，不挤眼</div><div class="step"><b>02 · 看远处</b>离开屏幕，视线自然移动</div><div class="step"><b>03 · 放松眉心</b>缓慢呼气，不强行闭眼</div><div class="step"><b>04 · 起身走动</b>喝水、活动肩颈</div></div></details><small id="timerHelp">完成休息倒计时自动记入当天。工作结束后，确认开始休息；休息结束后手动开始工作。主网页需保持打开，电脑休眠或浏览器限制可能延迟提醒。</small></section></div><div aria-labelledby="tab-diary" class="page" hidden id="page-diary" role="tabpanel">
+<nav aria-label="功能页签" class="top-tabs" role="tablist"><button aria-controls="page-today" aria-selected="true" data-page="today" id="tab-today" role="tab">今日打卡</button><button aria-controls="page-diary" aria-selected="false" data-page="diary" id="tab-diary" role="tab">身体记录</button><button aria-controls="page-mood" aria-selected="false" data-page="mood" id="tab-mood" role="tab" hidden>心情日记</button><button aria-controls="page-week" aria-selected="false" data-page="week" id="tab-week" role="tab">习惯周历</button><button aria-controls="page-trend" aria-selected="false" data-page="trend" id="tab-trend" role="tab">趋势分析</button><button aria-controls="page-data" aria-selected="false" data-page="data" id="tab-data" role="tab">历史与备份</button><button aria-controls="page-privacy" aria-selected="false" data-page="privacy" id="tab-privacy" role="tab" hidden>数据与隐私</button><button aria-label="返回工间计时" class="timer-shortcut" id="timerShortcut" title="返回工间计时">工间计时 · 30:00</button></nav><div class="brief" id="brief">健康提醒：眼干伴口干、反复不自主闭眼或睁眼困难，请尽快就医。<button id="openCare">查看就医安排 ›</button></div><div aria-labelledby="tab-today" class="page" id="page-today" role="tabpanel"><div class="today-workflow"><section class="card" id="daily-plan" hidden></section><section class="card habit-card"><div class="row between"><h2>我的习惯</h2><div class="row"><span class="tag" id="habitcount">0 / 7</span><button class="primary" id="addHabit">＋ 新建</button></div></div><div class="bar"><div id="habitbar"></div></div><div class="row" style="margin:8px 0"><select aria-label="分组筛选" id="groupFilter"><option value="">全部分组</option></select><label><input id="showArchived" type="checkbox"/> 显示归档</label><button id="manageGroups" type="button">管理分组</button></div><div id="tasks"></div><small>热敷是可选辅助项，不舒服就跳过。完成度只用于自我记录，不代表疾病改善程度。</small></section></div><section class="card timer-card"><div class="row between"><h2>工间休息</h2><button id="openFloat2" style="padding:4px 9px;font-size:12px">↗ 打开浮窗</button><span class="tag" id="phase">工作阶段</span></div><div class="timer"><div class="clock" id="clock" role="timer">30:00</div><p class="muted" id="hint">专注工作，记得自然眨眼</p><div class="row" style="margin-top:14px"><button class="primary" id="start">开始计时</button><button id="reset">重置</button><button id="switch">直接休息</button></div><p class="status" id="timerStatus" role="status"></p><p id="floatStatus" class="muted" style="font-size:12px" role="status"></p></div><div class="row between"><label>工作 <input id="work" type="number" min="1" max="180" step="1" value="30" style="width:58px" aria-label="工作分钟"> 分钟</label><label>休息 <input id="rest" type="number" min="1" max="60" step="1" value="5" style="width:58px" aria-label="休息分钟"> 分钟</label><label><input id="sound" type="checkbox"/> 提示音</label></div><div class="bar"><div id="timerbar"></div></div><div class="row between"><div><small>所选日期已休息</small><div><span class="stat" id="breaks">0</span> 次</div></div><div class="row"><button aria-label="撤销一次休息" id="minus">−1</button><button id="plus">手动记一次</button></div></div><details class="guide"><summary>休息时怎么做？</summary><div class="steps"><div class="step"><b>01 · 自然眨眼</b>轻轻完整眨几次，不挤眼</div><div class="step"><b>02 · 看远处</b>离开屏幕，视线自然移动</div><div class="step"><b>03 · 放松眉心</b>缓慢呼气，不强行闭眼</div><div class="step"><b>04 · 起身走动</b>喝水、活动肩颈</div></div></details><small id="timerHelp">完成休息倒计时自动记入当天。工作结束后，确认开始休息；休息结束后手动开始工作。主网页需保持打开，电脑休眠或浏览器限制可能延迟提醒。</small></section></div><div aria-labelledby="tab-diary" class="page" hidden id="page-diary" role="tabpanel">
+  <div id="health-workbench" hidden>
+    <div class="health-heading">
+      <h2>健康档案</h2>
+      <div role="tablist" aria-label="健康档案视图" class="health-tabs">
+        <button type="button" role="tab" id="health-tab-record" aria-controls="health-panel-record" aria-selected="true" data-health-view="record">健康记录</button>
+        <button type="button" role="tab" id="health-tab-trends" aria-controls="health-panel-trends" aria-selected="false" tabindex="-1" data-health-view="trends">记录与趋势看板</button>
+        <button type="button" role="tab" id="health-tab-review" aria-controls="health-panel-review" aria-selected="false" tabindex="-1" data-health-view="review">每日回顾</button>
+        <button type="button" role="tab" id="health-tab-definitions" aria-controls="health-panel-definitions" aria-selected="false" tabindex="-1" data-health-view="definitions">指标管理</button>
+      </div>
+    </div>
+    <div id="health-panel-record" role="tabpanel" class="health-panel" aria-labelledby="health-tab-record">
+      <section class="card health-card" aria-labelledby="health-record-heading">
+        <div class="health-row health-between">
+          <h3 id="health-record-heading">健康记录</h3>
+          <div class="health-row">
+            <button type="button" id="health-record-all" aria-pressed="false" hidden>显示所有启用指标</button>
+            <button type="button" id="health-legacy-toggle" aria-expanded="false" aria-controls="health-legacy-body">原有按日身体记录</button>
+          </div>
+        </div>
+        <div id="health-record-empty" class="health-empty" hidden>
+          <p id="health-record-empty-text"></p>
+          <button type="button" id="health-record-go-definitions">管理指标</button>
+        </div>
+        <form id="health-record-form" class="health-form" hidden>
+          <div class="health-controls">
+            <label>发生日期<input id="health-record-date" type="date" required></label>
+            <label>发生时间<input id="health-record-time" type="time" required></label>
+          </div>
+          <div id="health-value-fields"></div>
+          <label>备注 <span class="health-muted">选填</span><textarea id="health-record-note" rows="2"></textarea></label>
+          <div class="health-row">
+            <button type="submit" id="health-record-save" class="primary">保存记录</button>
+            <button type="button" id="health-record-cancel" hidden>结束编辑</button>
+          </div>
+        </form>
+        <p id="health-record-status" class="health-status" role="status"></p>
+      </section>
+    </div>
+    <div id="health-panel-definitions" role="tabpanel" class="health-panel" aria-labelledby="health-tab-definitions" hidden>
+      <section class="card health-card" aria-labelledby="health-definitions-heading">
+        <div class="health-row health-between">
+          <h3 id="health-definitions-heading">我的健康指标</h3>
+          <button type="button" class="primary" id="health-indicator-add">新增指标</button>
+        </div>
+        <form id="health-template-form" class="health-controls" hidden>
+          <label>常用模板<select id="health-template-select" required></select></label>
+          <button type="submit">启用模板</button>
+        </form>
+        <p id="health-definitions-status" class="health-status" role="status"></p>
+        <div id="health-indicators"></div>
+      </section>
+    </div>
+    <div id="health-panel-trends" role="tabpanel" class="health-panel" aria-labelledby="health-tab-trends" hidden></div>
+    <div id="health-panel-review" role="tabpanel" class="health-panel" aria-labelledby="health-tab-review" hidden></div>
+    <dialog id="health-indicator-dialog" class="health-dialog" aria-labelledby="health-indicator-heading">
+      <form id="health-indicator-form" class="health-form">
+        <div class="health-row health-between"><h3 id="health-indicator-heading">新增指标</h3><button type="button" id="health-indicator-cancel">关闭</button></div>
+        <div class="health-grid">
+          <label>指标名称<input id="health-indicator-name" required></label>
+          <label>分组<input id="health-indicator-group" list="health-indicator-groups" placeholder="未分组"><datalist id="health-indicator-groups"></datalist></label>
+          <label>记录类型<select id="health-indicator-type"></select></label>
+          <label id="health-indicator-unit-field">单位<input id="health-indicator-unit" placeholder="例如 小时、公斤"></label>
+        </div>
+        <div id="health-indicator-numbers" class="health-grid" hidden>
+          <label>最小值<input id="health-indicator-min" type="number" step="any" placeholder="不限"></label>
+          <label>最大值<input id="health-indicator-max" type="number" step="any" placeholder="不限"></label>
+          <label>小数位数<input id="health-indicator-precision" type="number" min="0" step="1"></label>
+          <label id="health-indicator-direction-field">评分含义<select id="health-indicator-direction"></select></label>
+        </div>
+        <label id="health-indicator-options-field" hidden>选项 <span class="health-muted">每行一项</span><textarea id="health-indicator-options" rows="3"></textarea></label>
+        <label>描述 <span class="health-muted">选填</span><textarea id="health-indicator-description" rows="2"></textarea></label>
+        <div class="health-controls">
+          <label>频率<select id="health-indicator-frequency"><option value="daily">每日</option><option value="weekly">每周</option><option value="custom">自选星期</option><option value="anytime">随时记录</option></select></label>
+          <fieldset id="health-indicator-weekdays" class="health-weekdays" hidden><legend>记录日</legend></fieldset>
+        </div>
+        <div class="health-row health-toggles">
+          <label><input id="health-indicator-enabled" type="checkbox" checked> 启用</label>
+          <label><input id="health-indicator-favorite" type="checkbox"> 常用</label>
+        </div>
+        <p id="health-indicator-version-note" class="health-muted" hidden>修改单位、范围或选项时，旧记录仍沿用原规格。</p>
+        <p id="health-indicator-status" class="health-status" role="status"></p>
+        <div class="health-row"><button type="submit" class="primary">保存指标</button></div>
+      </form>
+    </dialog>
+  </div>
+  <div id="health-legacy-body">
   <section class="card diary-card" aria-labelledby="diary-heading">
     <div class="diary-heading">
       <h2 id="diary-heading">身体记录</h2>
       <div class="diary-meta">
         <span class="tag" id="recordDate"></span>
+        <button type="button" id="health-daily-fields-manage" hidden>管理身体项目</button>
         <p class="status" id="saved" role="status">修改后自动保存</p>
       </div>
     </div>
@@ -308,13 +401,13 @@ body{font-size:14px;line-height:1.5}main{max-width:1280px;height:100vh;height:10
         <section aria-labelledby="diary-details-heading">
           <h3 id="diary-details-heading">当天情况 <span>选填</span></h3>
           <div class="fields">
-            <div class="field"><label for="sleep">昨晚睡眠（小时）</label><input id="sleep" max="24" min="0" placeholder="例如 7.5" step="0.5" type="number"/></div>
-            <div class="field"><label for="screen">屏幕时间（小时）</label><input id="screen" max="24" min="0" placeholder="例如 9" step="0.5" type="number"/></div>
-            <div class="field"><label for="drops">人工泪液（次数）</label><input id="drops" max="99" min="0" placeholder="实际使用次数" step="1" type="number"/></div>
-            <div class="field"><label for="reaction">滴眼后反应</label><select id="reaction"><option value="">未记录</option><option>无明显刺激</option><option>短暂刺激后缓解</option><option>持续刺激或加重</option><option>当天未使用</option></select></div>
+            <div class="field" data-daily-field="sleep"><label for="sleep">昨晚睡眠（小时）</label><input id="sleep" max="24" min="0" placeholder="例如 7.5" step="0.5" type="number"/></div>
+            <div class="field" data-daily-field="screen"><label for="screen">屏幕时间（小时）</label><input id="screen" max="24" min="0" placeholder="例如 9" step="0.5" type="number"/></div>
+            <div class="field" data-daily-field="drops"><label for="drops">人工泪液（次数）</label><input id="drops" max="99" min="0" placeholder="实际使用次数" step="1" type="number"/></div>
+            <div class="field" data-daily-field="reaction"><label for="reaction">滴眼后反应</label><select id="reaction"><option value="">未记录</option><option>无明显刺激</option><option>短暂刺激后缓解</option><option>持续刺激或加重</option><option>当天未使用</option></select></div>
           </div>
         </section>
-        <section aria-labelledby="eyelids-heading">
+        <section aria-labelledby="eyelids-heading" data-daily-field="lids">
           <h3 id="eyelids-heading">眼睑表现 <span>可多选</span></h3>
           <div id="eyelids"></div>
           <div class="notice" id="alert" hidden>记录到不自主闭眼或睁眼困难，请尽快安排眼科检查。</div>
@@ -326,15 +419,27 @@ body{font-size:14px;line-height:1.5}main{max-width:1280px;height:100vh;height:10
       </div>
     </div>
   </section>
-  <section class="card care-card">
+  </div>
+  <section class="card care-card" id="health-care-card">
     <details>
       <summary>就医安排与提醒</summary>
-      <label class="task"><input id="appointment" type="checkbox"/><span><strong>已安排眼科检查</strong><small>关注眼表、泪液、睑板腺及眼睑运动</small></span></label>
-      <label class="task"><input id="internal" type="checkbox"/><span><strong>已安排口干相关评估</strong><small>向内科医生说明持续眼干与口干</small></span></label>
+      <div id="care-fixed-items">
+        <label class="task"><input id="appointment" type="checkbox"/><span><strong>已安排眼科检查</strong><small>关注眼表、泪液、睑板腺及眼睑运动</small></span></label>
+        <label class="task"><input id="internal" type="checkbox"/><span><strong>已安排口干相关评估</strong><small>向内科医生说明持续眼干与口干</small></span></label>
+      </div>
       <p class="muted">生活习惯管理与就医可以同步进行，无需先观察14天。</p>
       <div class="notice"><b>就医提醒</b>　持续眼干伴口干，建议近期眼科及内科评估。如果反复不自主闭眼或睁眼困难，请尽快就诊，不要等打卡结束；发作影响视线时不要驾驶。突发视力下降、明显眼痛、畏光伴红眼、突然眼睑下垂伴重影或神经症状，请及时急诊。本工具仅用于习惯和症状记录。</div>
     </details>
   </section>
+  <dialog id="health-notice-dialog" class="health-dialog" aria-labelledby="health-notice-heading">
+    <form method="dialog">
+      <div class="health-row health-between">
+        <h3 id="health-notice-heading">健康提醒</h3>
+        <button>关闭</button>
+      </div>
+      <div id="health-notice-text"></div>
+    </form>
+  </dialog>
 </div>
 <div aria-labelledby="tab-mood" class="page" hidden id="page-mood" role="tabpanel">
   <div class="mood-header">
@@ -600,6 +705,7 @@ if (desktopPreview) {
     : '健康记录默认保存在 %LOCALAPPDATA%\\SlowlyHealthDesktop\\data\\health.json。请定期备份。共用电脑上的其他使用者可能访问本地记录。';
 }
 function store(){try{if(managed){if(!session)throw Error('未读取原记录');const payload={revision,data:db,import:importing};if(desktopPreview&&!sharedTimer)payload.timer={phase,remaining,deadline:running?deadline:null};const r=localApi('/api/save',payload);revision=r.revision;for(const day of r.restCredits||[]){const record=db.days[day]||(db.days[day]=blank());record.breaks=(Number(record.breaks)||0)+1;record.values={...record.values,h1:record.breaks};}}else{localStorage.setItem(KEY,JSON.stringify(db))}saveFailed=false;$('saved').textContent='已保存到本机 · '+new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'});$('globalSave').textContent='已保存';$('saved').style.color='';return true}catch(e){saveFailed=true;$('saved').textContent='保存失败：'+e.message+'；请导出 JSON 备份。';$('globalSave').textContent='⚠ 保存失败，请备份';$('saved').style.color='#a44';return false}}
+window.flushDesktopSwitch = () => (!saveFailed || store()) && (window.flushMoodDraft?.() ?? true);
 
 function habitValue(h,r){return Number(r?.values?.[h.id]||0)}function scheduled(h,d){return (!h.since||d>=h.since)&&(!h.archivedAt||d<h.archivedAt)&&(h.freq==='daily'||(h.freq==='workday'?[1,2,3,4,5]:h.week||[]).includes(new Date(d+'T12:00:00').getDay()))}function active(d){return db.habits.filter(h=>scheduled(h,d)&&(!h.archived||h.archivedAt>d))}function progress(d,r){const a=active(d).filter(h=>!h.optional);return [a.filter(h=>habitValue(h,r)>=h.goal).length,a.length]}
 function change(){store();renderStats();renderHistory();renderHabits();renderWeek();renderTrend()}
@@ -689,6 +795,7 @@ const scoreFields = new Map();
 const scoreChoices = [...Array.from({length:11}, (_, score) => String(score)), ''];
 for (const [id, label] of symptoms) {
   const field = node('div', null, 'score-field');
+  field.dataset.dailyField = id;
   const heading = node('div', null, 'score-heading');
   const name = node('span', label);
   name.id = 'score-name-' + id;
@@ -768,7 +875,15 @@ function renderLids() {
   lids.forEach((_, index) => $('lid' + index).checked = selected.includes(index));
   $('alert').hidden = !selected.some(index => index === 2 || index === 3);
 }
-function renderStats(){const r=current();const [a,b]=progress(chosen,r);$('habitcount').textContent=`${a} / ${b}`;$('habitbar').style.width=(b?100*a/b:0)+'%';$('breaks').textContent=r.breaks;$('minus').disabled=r.breaks<=0}function renderDay(){const r=current();$('day').value=chosen;$('tab-today').textContent=chosen===localDay()?'今日打卡':'补打卡';$('day').max=localDay();$('recordDate').textContent=chosen;$('next').disabled=chosen>=localDay();diaryInputs.forEach(id=>$(id).value=r[id]??'');renderScores(r);renderLids();renderStats();renderHistory();renderHabits();renderWeek();renderTrend()}function setDay(d){if(d&&d<=localDay()){chosen=d;renderDay()}}$('day').onchange=e=>setDay(e.target.value);$('prev').onclick=()=>setDay(dateShift(chosen,-1));$('next').onclick=()=>setDay(dateShift(chosen,1));$('today').onclick=()=>setDay(localDay());$('plus').onclick=()=>setValue(db.habits.find(h=>h.id==='h1'),current().breaks+1);$('minus').onclick=()=>setValue(db.habits.find(h=>h.id==='h1'),current().breaks-1);for(const id of ['appointment','internal']){$(id).checked=!!db.care[id];$(id).onchange=e=>{db.care[id]=e.target.checked;store()}}
+function readImportedCare(care) {
+  const items = care?.items;
+  return {appointment: Boolean(care?.appointment), internal: Boolean(care?.internal),
+    ...(items && typeof items === 'object' && !Array.isArray(items) ? {items} : {})};
+}
+function refreshCare() {
+  for (const id of ['appointment', 'internal']) $(id).checked = Boolean(db.care[id]);
+}
+function renderStats(){const r=current();const [a,b]=progress(chosen,r);$('habitcount').textContent=`${a} / ${b}`;$('habitbar').style.width=(b?100*a/b:0)+'%';$('breaks').textContent=r.breaks;$('minus').disabled=r.breaks<=0}function renderDay(){const r=current();$('day').value=chosen;$('tab-today').textContent=chosen===localDay()?'今日打卡':'补打卡';$('day').max=localDay();$('recordDate').textContent=chosen;$('next').disabled=chosen>=localDay();diaryInputs.forEach(id=>$(id).value=r[id]??'');renderScores(r);renderLids();renderStats();renderHistory();renderHabits();renderWeek();renderTrend()}function setDay(d){if(d&&d<=localDay()){chosen=d;renderDay();window.dailyPlan?.refresh(chosen);if(selectedPage==='diary')window.healthWorkbench?.refresh()}}$('day').onchange=e=>setDay(e.target.value);$('prev').onclick=()=>setDay(dateShift(chosen,-1));$('next').onclick=()=>setDay(dateShift(chosen,1));$('today').onclick=()=>setDay(localDay());$('plus').onclick=()=>setValue(db.habits.find(h=>h.id==='h1'),current().breaks+1);$('minus').onclick=()=>setValue(db.habits.find(h=>h.id==='h1'),current().breaks-1);for(const id of ['appointment','internal']){$(id).checked=!!db.care[id];$(id).onchange=e=>{db.care[id]=e.target.checked;store()}}
 function renderHistory(){const body=$('history');body.replaceChildren();for(let i=0;i<14;i++){const day=dateShift(localDay(),-i),r=db.days[day],tr=document.createElement('tr'),td=document.createElement('td'),b=document.createElement('button');b.textContent=day;b.onclick=()=>{setDay(day);showPage('diary')};td.append(b);tr.append(td);const vals=r?[progress(day,r).join('/'),r.breaks,r.dry,r.mouth,r.tight,r.sleep,r.lids.map(i=>lids[i]).join('、')]:[];for(let j=0;j<7;j++){const cell=document.createElement('td');cell.textContent=vals[j]==null||vals[j]===''?'—':String(vals[j]);tr.append(cell)}body.append(tr)}}
 let phase='work',remaining=0,deadline=0,running=false,audio=null,floatWin=null,floatKind='',floatOpening=false,floatMini=false;
 let sharedSequence;
@@ -787,7 +902,10 @@ function applySharedTimer(snapshot) {
     snapshot = fresh.timer;
     syncTimerSettings();
     renderStats(); renderHistory(); renderHabits(); renderWeek(); renderTrend();
+    refreshCare();
+    if (window.dailyPlan && selectedPage === 'today') window.dailyPlan.refresh();
     window.refreshVisibleMood?.();
+    if (window.healthWorkbench && selectedPage === 'diary') window.healthWorkbench.refresh();
   }
   sharedSequence = snapshot.seq;
   phase = snapshot.phase;
@@ -937,11 +1055,48 @@ if (desktopPreview && !sharedTimer) {
     },
   };
 }
-function download(name,body,type){const url=URL.createObjectURL(new Blob([body],{type})),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}function csvCell(v){let s=String(v??'');if(/^[=+\-@\t\r]/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"'}$('csv').onclick=()=>{const head=['日期','习惯完成数','休息次数','热敷','眼干','口干','眉心紧张','刺激感','睡眠小时','屏幕小时','滴眼次数','滴眼反应','眼睑表现','备注',...db.habits.map(h=>h.n+'（'+(h.u||'完成')+'）')];const rows=[head,...Object.entries(db.days).sort(([a],[b])=>a.localeCompare(b)).map(([d,r])=>[d,progress(d,r).join('/'),r.breaks,r.values?.warm??(r.legacyWarm?'旧版已打卡':''),r.dry,r.mouth,r.tight,r.sting,r.sleep,r.screen,r.drops,r.reaction,r.lids.map(i=>lids[i]).join('、'),r.note,...db.habits.map(h=>r.values?.[h.id]??'')])];download('护眼记录_'+localDay()+'.csv','\ufeff'+rows.map(row=>row.map(csvCell).join(',')).join('\r\n'),'text/csv;charset=utf-8')};$('backup').onclick=()=>download('护眼备份_'+localDay()+'.json',JSON.stringify(db,null,2),'application/json');$('restore').onclick=()=>$('file').click();$('file').onchange=async e=>{try{const f=e.target.files[0];if(!f)return;let data=JSON.parse(await f.text());if(data&&Number.isInteger(data.revision)&&data.data)data=data.data;if(!data.days||typeof data.days!=='object'||Array.isArray(data.days))throw Error();if(!Array.isArray(data.habits))data=migrate(data);const clean={};const ids=new Set();const hh=data.habits.map(h=>{if(!h||typeof h.id!=='string'||ids.has(h.id)||typeof h.n!=='string'||!['check','count','time','number'].includes(h.type)||!Number.isFinite(h.goal)||h.goal<=0)throw Error();ids.add(h.id);return {...h,n:h.n.slice(0,60),g:String(h.g||'其他'),desc:String(h.desc||''),u:String(h.u||''),freq:['daily','workday','custom'].includes(h.freq)?h.freq:'daily',week:Array.isArray(h.week)?h.week.filter(i=>wd.includes(i)):wd}});if(!hh.some(h=>h.id==='h1'))throw Error();for(const [d,r] of Object.entries(data.days)){if(!/^\d{4}-\d{2}-\d{2}$/.test(d)||!r||typeof r!=='object')throw Error();const q={...blank(),values:{},legacyWarm:!!r.legacyWarm,legacyBreakCheck:!!r.legacyBreakCheck};q.lids=[...new Set((Array.isArray(r.lids)?r.lids:[]).filter(i=>Number.isInteger(i)&&i>=0&&i<lids.length))];for(const [k,v] of Object.entries(r.values||{}))if(ids.has(k)&&Number.isFinite(Number(v))&&Number(v)>=0)q.values[k]=Math.min(100000,Number(v));q.breaks=Math.max(0,Math.floor(Number(r.breaks)||0));q.values.h1=q.values.h1??q.breaks;for(const id of fields)if(typeof r[id]==='string'||typeof r[id]==='number')q[id]=String(r[id]);clean[d]=q}if(!confirm('导入将替换当前全部习惯和记录。请确认已备份当前数据。'))return;db={...db,settings:{...db.settings,...data.settings},days:clean,habits:hh,habitGroups:storedHabitGroups(data.habitGroups),care:{appointment:!!data.care?.appointment,internal:!!data.care?.internal}};for(const id of ['appointment','internal'])$(id).checked=db.care[id];syncTimerSettings();resetTimer(false);importing=true;const ok=store();importing=false;renderDay();alert(ok?'导入成功。':'导入数据暂在内存中，保存失败，请导出备份。')}catch(err){alert('无法导入：请选择有效的 V1 或 V2 JSON 备份。')}finally{e.target.value=''}};renderDay();if(migrated){store();$('saved').textContent='已迁移旧版记录；旧版未记录的热敷时长和休息次数不会推算。'}
+function download(name,body,type){const url=URL.createObjectURL(new Blob([body],{type})),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}function csvCell(v){let s=String(v??'');if(/^[=+\-@\t\r]/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"'}$('csv').onclick=()=>{const head=['日期','习惯完成数','休息次数','热敷','眼干','口干','眉心紧张','刺激感','睡眠小时','屏幕小时','滴眼次数','滴眼反应','眼睑表现','备注',...db.habits.map(h=>h.n+'（'+(h.u||'完成')+'）')];const rows=[head,...Object.entries(db.days).sort(([a],[b])=>a.localeCompare(b)).map(([d,r])=>[d,progress(d,r).join('/'),r.breaks,r.values?.warm??(r.legacyWarm?'旧版已打卡':''),r.dry,r.mouth,r.tight,r.sting,r.sleep,r.screen,r.drops,r.reaction,r.lids.map(i=>lids[i]).join('、'),r.note,...db.habits.map(h=>r.values?.[h.id]??'')])];download('护眼记录_'+localDay()+'.csv','\ufeff'+rows.map(row=>row.map(csvCell).join(',')).join('\r\n'),'text/csv;charset=utf-8')};$('backup').onclick=()=>download('护眼备份_'+localDay()+'.json',JSON.stringify(db,null,2),'application/json');$('restore').onclick=()=>$('file').click();$('file').onchange=async e=>{try{const f=e.target.files[0];if(!f)return;let data=JSON.parse(await f.text());if(data&&Number.isInteger(data.revision)&&data.data)data=data.data;if(!data.days||typeof data.days!=='object'||Array.isArray(data.days))throw Error();if(!Array.isArray(data.habits))data=migrate(data);const clean={};const ids=new Set();const hh=data.habits.map(h=>{if(!h||typeof h.id!=='string'||ids.has(h.id)||typeof h.n!=='string'||!['check','count','time','number'].includes(h.type)||!Number.isFinite(h.goal)||h.goal<=0)throw Error();ids.add(h.id);return {...h,n:h.n.slice(0,60),g:String(h.g||'其他'),desc:String(h.desc||''),u:String(h.u||''),freq:['daily','workday','custom'].includes(h.freq)?h.freq:'daily',week:Array.isArray(h.week)?h.week.filter(i=>wd.includes(i)):wd}});if(!hh.some(h=>h.id==='h1'))throw Error();for(const [d,r] of Object.entries(data.days)){if(!/^\d{4}-\d{2}-\d{2}$/.test(d)||!r||typeof r!=='object')throw Error();const q={...blank(),values:{},legacyWarm:!!r.legacyWarm,legacyBreakCheck:!!r.legacyBreakCheck};q.lids=[...new Set((Array.isArray(r.lids)?r.lids:[]).filter(i=>Number.isInteger(i)&&i>=0&&i<lids.length))];for(const [k,v] of Object.entries(r.values||{}))if(ids.has(k)&&Number.isFinite(Number(v))&&Number(v)>=0)q.values[k]=Math.min(100000,Number(v));q.breaks=Math.max(0,Math.floor(Number(r.breaks)||0));q.values.h1=q.values.h1??q.breaks;for(const id of fields)if(typeof r[id]==='string'||typeof r[id]==='number')q[id]=String(r[id]);clean[d]=q}if(!confirm('导入将替换当前全部习惯和记录。请确认已备份当前数据。'))return;db={...db,settings:{...db.settings,...data.settings},days:clean,habits:hh,habitGroups:storedHabitGroups(data.habitGroups),care:readImportedCare(data.care)};refreshCare();syncTimerSettings();resetTimer(false);importing=true;const ok=store();importing=false;renderDay();alert(ok?'导入成功。':'导入数据暂在内存中，保存失败，请导出备份。')}catch(err){alert('无法导入：请选择有效的 V1 或 V2 JSON 备份。')}finally{e.target.value=''}};renderDay();if(migrated){store();$('saved').textContent='已迁移旧版记录；旧版未记录的热敷时长和休息次数不会推算。'}
 
 let selectedPage = 'today';
+const healthWorkbenchEnabled = session?.healthProfile === true && typeof window.installHealthWorkbench === 'function';
+function clearLegacyRecord(record) {
+  if (saveFailed) throw Error('请先处理未保存的内容。');
+  localApi('/api/health/legacy-delete', {date: record.date, expected: record});
+  const fresh = localApi('/api/state');
+  revision = fresh.revision;
+  if (fresh.data) db = {...db, ...fresh.data};
+  renderDay();
+  return true;
+}
+if (healthWorkbenchEnabled) {
+  $('tab-diary').textContent = '健康档案';
+  $('tab-trend').hidden = true;
+  $('health-panel-record').append($('health-legacy-body'));
+  $('health-care-card').hidden = true;
+  window.healthWorkbench = window.installHealthWorkbench({
+    request: (action, payload = {}) => localApi('/api/health/' + action, payload),
+    selectedDate: () => chosen,
+    setDate: setDay,
+    today: localDay,
+    showPage: () => showPage('diary'),
+    clearLegacyRecord,
+  });
+}
+if (session?.dailyPlan === true && typeof window.installDailyPlan === 'function') {
+  window.dailyPlan = window.installDailyPlan({
+    request: (action, payload = {}) => localApi('/api/plan/' + action, payload),
+    selectedDate: () => chosen,
+    today: localDay,
+    setDate: setDay,
+  });
+}
 const pageTabs = [...document.querySelectorAll('.top-tabs [data-page]:not([hidden])')];
 function showPage(page) {
+  if (page === 'trend' && healthWorkbenchEnabled) {
+    showPage('diary');
+    window.healthWorkbench.open('trends');
+    return;
+  }
   if (!pageTabs.some(tab => tab.dataset.page === page)) return;
   selectedPage = page;
   document.querySelectorAll('.page').forEach(panel => panel.hidden = panel.id !== 'page-' + page);
@@ -952,6 +1107,8 @@ function showPage(page) {
   });
   if (page === 'privacy') refreshPrivacy();
   if (page === 'mood') window.refreshVisibleMood?.();
+  if (page === 'diary') window.healthWorkbench?.refresh();
+  if (page === 'today') window.dailyPlan?.refresh();
 }
 pageTabs.forEach((tab, index) => {
   tab.onclick = () => showPage(tab.dataset.page);
@@ -966,7 +1123,21 @@ pageTabs.forEach((tab, index) => {
     pageTabs[next].focus();
   };
 });
-$('timerShortcut').onclick=()=>showPage('today');$('openCare').onclick=()=>{showPage('diary');document.querySelector('.care-card details').open=true;document.querySelector('.care-card').scrollIntoView({block:'nearest'})};document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('habitEditor').hidden){$('habitEditor').hidden=true;$('addHabit').focus()}});showPage('today');
+$('timerShortcut').onclick = () => showPage('today');
+if (healthWorkbenchEnabled) {
+  $('openCare').textContent = '查看健康提醒 ›';
+  $('health-notice-text').append($('health-care-card').querySelector('.notice').cloneNode(true));
+  $('openCare').onclick = () => $('health-notice-dialog').showModal();
+} else {
+  $('openCare').onclick = () => {
+    showPage('diary');
+    const card = $('health-care-card');
+    card.querySelector('details').open = true;
+    card.scrollIntoView({block:'nearest'});
+  };
+}
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('habitEditor').hidden){$('habitEditor').hidden=true;$('addHabit').focus()}});
+showPage('today');
 
 let updateCandidate=null,updateBusy=false;
 const updateMsg=t=>$('updateMessage').textContent=t;

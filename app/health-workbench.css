@@ -1,0 +1,74 @@
+.health-heading, .health-row, .health-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.health-heading, .health-between { justify-content: space-between; }
+#health-workbench { margin-bottom: 8px; }
+.health-heading { margin: 3px 0 9px; }
+.health-heading h2 { font-size: 19px; margin: 0; }
+.health-tabs { display: flex; gap: 4px; flex-wrap: wrap; }
+.health-tabs button, .health-card button, .health-dialog button {
+  font-size: 13px;
+  padding: 5px 9px;
+}
+.health-tabs button[aria-selected=true] { background: var(--soft); color: var(--green); font-weight: 700; border-color: #b9d2c2; }
+.health-panel { display: grid; gap: 9px; }
+.health-board-title { font-size: 16px; margin: 0; }
+.health-board-controls { margin: 6px 0; }
+.health-board-controls button, .health-board-records button { white-space: nowrap; }
+.health-board-records > :first-child { margin-top: 0; }
+.health-board-records > .health-status { margin-top: 4px; }
+#page-diary .health-card { margin: 0; padding: 11px 13px; min-width: 0; }
+.health-card h3, .health-dialog h3 { margin: 0; font-size: 15px; }
+.health-form { display: grid; gap: 8px; margin: 7px 0 0; }
+.health-form label, .health-controls > label { display: grid; gap: 3px; min-width: 0; }
+.health-controls { align-items: end; }
+.health-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
+  gap: 7px 10px;
+  align-items: start;
+}
+.health-form input:not([type=checkbox]):not([type=radio]), .health-form select, .health-form textarea,
+.health-controls :is(input:not([type=checkbox]):not([type=radio]), select) { box-sizing: border-box; width: 100%; min-width: 0; padding: 4px 6px; }
+.health-controls label > :is(input:not([type=checkbox]):not([type=radio]), select) { min-width: 125px; }
+.health-form textarea { resize: vertical; }
+.health-form .health-toggles label { display: flex; align-items: center; gap: 4px; }
+.health-weekdays { border: 0; padding: 0; margin: 0; min-width: 0; display: flex; gap: 6px; flex-wrap: wrap; }
+.health-weekdays legend, .health-muted { color: var(--muted); font-size: 12px; }
+.health-weekdays label { display: flex; align-items: center; gap: 2px; }
+.health-weekdays input { margin: 0; }
+.health-status { font-size: 12px; margin: 0; color: var(--green); }
+.health-status[data-error=true] { color: #a33f3f; }
+.health-status:empty { display: none; }
+.health-empty { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin-top: 8px; color: var(--muted); }
+.health-empty p { margin: 0; }
+.health-value-group { border: 0; padding: 0; margin: 0 0 6px; min-width: 0; }
+.health-value-group legend { font-weight: 650; margin: 0 0 3px; }
+.health-value-group .health-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 145px), 1fr)); }
+.health-value-field .health-muted { white-space: normal; overflow-wrap: anywhere; }
+.health-list-row { padding: 7px 0; border-bottom: 1px solid var(--line); }
+.health-list-row:last-child { border-bottom: 0; padding-bottom: 0; }
+.health-observation { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 4px 9px; }
+.health-observation > :first-child, .health-indicator-description { min-width: 0; overflow-wrap: anywhere; }
+.health-observation strong { color: var(--ink); }
+.health-observation p, .health-indicator-description p { margin: 2px 0; }
+.health-observation .health-remark { white-space: pre-wrap; }
+.health-indicator-list { margin-top: 7px; }
+.health-indicator-list .health-list-row > .health-row { flex: none; }
+.health-indicator-list .health-row button { padding: 4px 7px; }
+.health-settings-off { color: var(--muted); }
+.health-dialog { width: min(570px, calc(100vw - 30px)); max-height: calc(100vh - 32px); overflow: auto; box-sizing: border-box; padding: 14px; border: 1px solid var(--line); border-radius: 11px; color: var(--ink); }
+.health-dialog::backdrop { background: #233a325f; }
+.health-dialog .health-form { margin-top: 0; }
+.health-dialog p { margin: 0; }
+.health-panel [hidden], .health-dialog [hidden], #health-legacy-body[hidden], #health-workbench[hidden] { display: none !important; }
+#health-workbench :is(button,input,textarea,select):focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+@media(max-width: 620px) {
+  .health-observation { grid-template-columns: minmax(0,1fr); }
+}
+#health-legacy-body .diary-columns:has(.diary-scoring[hidden]) {
+  grid-template-columns: minmax(0, 1fr);
+}

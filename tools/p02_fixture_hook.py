@@ -88,6 +88,7 @@ def _activate():
         'P02': ('2.4.1', ('rollback',)),
         'P03': ('2.5.0', ('rollback-before-migration', 'rollback-after-migration')),
         'P04': ('2.6.0', ('rollback-after-profile-write',)),
+        'P05': ('2.7.0', ('rollback-after-profile-write',)),
     }[stage_name]
     scenario = config.get('scenario')
     ready_arg = _argument('--desktop-update-ready')
@@ -104,6 +105,9 @@ def _activate():
                 data = before['data']
                 synthetic_day = {**data['days']['2026-12-13'], 'note': 'synthetic failed startup write'}
                 changed = {**data, 'days': {**data['days'], '2026-12-18': synthetic_day}}
+                if stage_name == 'P05':
+                    from health_profile import KEY, empty_profile
+                    changed[KEY] = empty_profile()
                 store.save({**before, 'revision': before['revision'] + 1, 'data': changed}, expected_record=before)
         health = profile / 'data' / 'health.json'
         if health.resolve(strict=True) != health:

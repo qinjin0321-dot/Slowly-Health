@@ -1,20 +1,16 @@
 # 慢一点 · 健康习惯
 
-## Windows 桌面版 P02 验收
+## Windows 桌面版
 
-从 [统一人工验收入口](交接/人工验收入口.md) 启动本地候选版。它使用 Windows 的 Microsoft Edge WebView2 Runtime，并把验收用记录保存在独立的临时目录。
+从 GitHub Releases 下载 Windows 桌面版 `SlowlyHealth.exe`。已有桌面版可在「软件更新」里检查新版。程序依赖 Windows 上的 Microsoft Edge WebView2 Runtime。[桌面版下载](https://github.com/qinjin0321-dot/Slowly-Health/releases)
 
-启动默认显示折叠浮窗。展开可控制计时、打开工作台、隐藏浮窗或退出应用。关闭工作台和隐藏浮窗都保留计时服务。托盘可恢复浮窗和退出应用。显式退出、锁屏和休眠暂停未完成计时，重开后可继续。
+启动默认显示折叠浮窗。展开可控制计时、记录心情、查看和快速添加今日待办，或者打开工作台。浮窗待办与工作台同步。关闭工作台和隐藏浮窗都保留计时服务，右下角托盘可恢复浮窗和退出应用。重复启动当前版本会唤醒原浮窗。运行中的旧版可能需要按提示从自己的托盘退出。
 
-正式使用的数据路径是 `%LOCALAPPDATA%\SlowlyHealthDesktop\data\health.json`。可在「历史与备份」导入和导出 JSON。「软件更新」支持手动检查和可选启动检查。桌面更新读取 `desktop-vX.Y.Z` 发布，下载经过签名校验的完整 EXE，备份数据和配置后重启。发布与密钥操作见 [桌面发布与签名操作](交接/P02-GitHub桌面版持续更新链路建设/桌面发布与签名操作.md)。
+在工作台「健康档案」可自定义健康指标、记录身体感受和测量值，在「记录与趋势看板」查看历史。「心情日记」支持草稿、富文本及日历回顾。「今日打卡」提供四色日程，旧就医事项可在归档中查看并手动转入。
 
-在项目根目录打开 PowerShell。本机已准备好开发环境，可以直接使用。
+正式档案保存在 `%LOCALAPPDATA%\SlowlyHealthDesktop`。在「数据与隐私」可备份和恢复 SQLite 档案。档案及普通备份以明文保存在本机。「软件更新」支持手动及可选的启动检查，会验证完整 EXE 的签名，备份档案后安装并重启。[桌面发布与签名操作](交接/P02-GitHub桌面版持续更新链路建设/桌面发布与签名操作.md)
 
-```powershell
-$desktopPython = Join-Path $env:LOCALAPPDATA 'SlowlyHealthDesktopDev\venv\Scripts\python.exe'
-```
-
-在另一台开发电脑上，先创建虚拟环境并安装依赖。
+如需从源码运行，在项目根目录打开 PowerShell，创建虚拟环境并安装依赖。
 
 ```powershell
 py -3 -m venv .venv
@@ -25,14 +21,14 @@ $desktopPython = (Resolve-Path .\.venv\Scripts\python.exe).Path
 修改代码后，用 PowerShell 7 的预览脚本运行独立的临时数据目录。
 
 ```powershell
-pwsh -NoProfile -File .\Preview-P02.ps1 -Python $desktopPython
+pwsh -NoProfile -File .\Preview-P05.ps1 -Python $desktopPython
 ```
 
 通过托盘退出预览后，可以运行回归测试并打包桌面候选版。
 
 ```powershell
 & $desktopPython -m unittest discover -s tests -v
-.\build-desktop.ps1 -Python $desktopPython -Version '2.4.0' -DistPath 'dist\P02\release\desktop-v2.4.0' -WorkPath 'build\P02-release-240'
+.\build-desktop.ps1 -Python $desktopPython -Version '2.7.0' -DistPath 'dist\desktop' -WorkPath 'build\desktop'
 ```
 
 `desktop.py` 管理单实例和本机服务生命周期。`desktop_windows.py` 和 `windows_shell.py` 管理桌面窗口与托盘。`timer_service.py` 持有共享计时状态，`launcher.py` 读写记录，`desktop_update.py` 管理桌面更新。

@@ -1,39 +1,85 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { access, copyFile, mkdir, mkdtemp, readFile, realpath, rm, unlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { parseArgs } from 'node:util';
+import { parseArgs, promisify } from 'node:util';
+import { fileURLToPath } from 'node:url';
 
-// Only use EXEs built with the P02 fixture hook and an ephemeral QA signing key.
+// Fixture mode uses the QA hook. Official mode downloads signed GitHub releases.
 const { values } = parseArgs({ options: {
   old: { type: 'string' }, new: { type: 'string' }, signature: { type: 'string' },
   out: { type: 'string' }, screenshots: { type: 'string' }, scenario: { type: 'string' },
+  official: { type: 'string' }, session: { type: 'string' }, python: { type: 'string' },
+  'from-version': { type: 'string' }, 'to-version': { type: 'string' },
+  'expect-sqlite-migration': { type: 'boolean' }, 'expect-diary': { type: 'boolean' },
+  p03: { type: 'boolean' }, p04: { type: 'boolean' }, p05: { type: 'boolean' },
+  'formal-old': { type: 'string' }, 'acceptance-exe': { type: 'string' },
 } });
 assert(process.platform === 'win32' && typeof WebSocket === 'function', 'Use Windows with Node 22+, or Node 20 --experimental-websocket');
-assert(values.old && values.new && values.signature && values.out, 'Provide --old, --new, --signature and --out');
-assert(!values.scenario || ['upgrade', 'rollback'].includes(values.scenario), 'Unknown fixture scenario');
+assert(values.out, 'Provide --out');
+const official = values.official;
+const direct = official === 'direct';
+const expectMigration = values['expect-sqlite-migration'];
+const expectDiary = values['expect-diary'];
+const directOptions = [values['from-version'], values['to-version'], expectMigration, expectDiary];
+const p03 = values.p03 === true;
+const p04 = values.p04 === true;
+const p05 = values.p05 === true;
+assert([p03, p04, p05].filter(Boolean).length <= 1, 'Select one fixture stage');
+const stageName = p05 ? 'P05' : p04 ? 'P04' : p03 ? 'P03' : 'P02';
+const existingSqlite = p04 || p05;
+const fixtureScenarios = {
+  P02: ['upgrade', 'rollback'],
+  P03: ['upgrade', 'rollback-before-migration', 'rollback-after-migration'],
+  P04: ['upgrade', 'rollback-after-profile-write'],
+  P05: ['upgrade', 'rollback-after-profile-write'],
+}[stageName];
+if (official) {
+  assert(values.python, 'Official mode requires --python');
+  assert(!(values.old || values.new || values.signature || values.scenario || p03 || p04 || p05 || values['formal-old'] || values['acceptance-exe']),
+    'Official mode obtains all assets from GitHub');
+  if (direct) {
+    const semver = /^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/;
+    const [from, to] = directOptions;
+    assert(from && to && semver.test(from) && semver.test(to) && !values.session,
+      'Use --official direct with --from-version, --to-version and --python');
+    assert(from.localeCompare(to, 'en', { numeric: true }) < 0, 'Direct target must be newer than the baseline');
+  } else {
+    assert(['first', 'upgrade'].includes(official) && values.session, 'Use --official first|upgrade with --session and --python');
+  }
+} else {
+  assert(values.old && values.new && values.signature, 'Provide --old, --new and --signature');
+  assert(!values.scenario || fixtureScenarios.includes(values.scenario), 'Unknown fixture scenario');
+  assert(!(values['formal-old'] || values['acceptance-exe']) || (p03 && values['formal-old'] && values['acceptance-exe']),
+    'Formal baseline validation requires both EXEs in the P03 harness');
+}
+assert(direct || !directOptions.some(Boolean), 'Version and feature flags require --official direct');
 
-const oldVersion = '2.4.0';
-const newVersion = '2.4.1';
+const [oldVersion, newVersion] = direct ? directOptions :
+  { P02: ['2.4.0', '2.4.1'], P03: ['2.4.1', '2.5.0'], P04: ['2.5.0', '2.6.0'], P05: ['2.6.0', '2.7.0'] }[stageName];
+const versionPattern = newVersion.replaceAll('.', '\\.');
+const candidatePattern = new RegExp(`发现桌面版 ${versionPattern}`);
 const releasesUrl = 'https://github.com/qinjin0321-dot/Slowly-Health/releases';
 const exeName = 'SlowlyHealth.exe';
 const sigName = `${exeName}.sig`;
 const parent = await realpath(tmpdir());
-const oldExe = await realpath(values.old);
-const [oldBytes, newBytes, signature] = await Promise.all([readFile(oldExe), readFile(values.new), readFile(values.signature)]);
+const oldExe = !official && await realpath(values.old);
+const [oldBytes, newBytes, signature] = official ? [] : await Promise.all([readFile(oldExe), readFile(values.new), readFile(values.signature)]);
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
-const oldSha = sha(oldBytes);
-const newSha = sha(newBytes);
-assert.notEqual(oldSha, newSha, 'Two different fixture programs are required');
+const oldSha = !official && sha(oldBytes);
+const newSha = !official && sha(newBytes);
+if (!official) assert.notEqual(oldSha, newSha, 'Two different fixture programs are required');
 const report = {
   status: 'running', started: new Date().toISOString(),
-  builds: { [oldVersion]: oldSha, [newVersion]: newSha },
-  method: 'Two PyInstaller Windows EXEs, WebView2 DevTools, loopback HTTP fixture, synthetic Windows desktop profile',
-  scope: 'Uses the production updater and Windows RSA verification to replace and relaunch an actual EXE. Release metadata and assets come from a loopback GitHub fixture.',
+  builds: official ? {} : { [oldVersion]: oldSha, [newVersion]: newSha },
+  method: official ? 'Published GitHub Releases, Windows RSA verification, WebView2 DevTools, synthetic profile' :
+    'Two PyInstaller Windows EXEs, WebView2 DevTools, loopback HTTP fixture, synthetic Windows desktop profile',
+  scope: official ? 'Uses the production updater to discover, download, verify and relaunch against the real GitHub repository.' :
+    'Uses the production updater and Windows RSA verification to replace and relaunch an actual EXE. Release metadata and assets come from a loopback GitHub fixture.',
   checks: [],
 };
 
@@ -72,7 +118,7 @@ function release(version, executable, sig) {
   const tag = `desktop-v${version}`;
   return {
     tag_name: tag, draft: false, prerelease: false, html_url: `${releasesUrl}/tag/${tag}`,
-    body: `P02 隔离验收 · 桌面版 ${version}\n验证完整 Windows 程序更新与本机备份。`,
+    body: `${stageName} 隔离验收 · 桌面版 ${version}\n验证完整 Windows 程序更新与本机备份。`,
     assets: [[exeName, executable], [sigName, sig]].map(([name, bytes]) => ({
       name, size: bytes.length, state: 'uploaded', digest: `sha256:${sha(bytes)}`,
       browser_download_url: `${releasesUrl}/download/${tag}/${name}`,
@@ -225,12 +271,12 @@ const message = (client, pattern) => until(String(pattern), async () => {
   return pattern.test(note) && note;
 });
 
-async function check(client, pattern) {
+async function check(client, pattern, timeout) {
   await until('检查更新 is enabled', () => client.evaluate(`!document.querySelector('#updateCheck')?.disabled`));
   await client.click('#updateCheck');
   const response = await until('检查更新 returns a result', () => client.evaluate(`
     document.querySelector('#updateCheck').disabled ? '' : document.querySelector('#updateMessage').textContent.trim()
-  `));
+  `), timeout);
   assert.match(response, pattern);
   return response;
 }
@@ -244,7 +290,7 @@ async function confirmInstall(client, accept) {
       try {
         await client.call('Page.handleJavaScriptDialog', { accept: accept && event.type === 'confirm' });
         assert.equal(event.type, 'confirm');
-        assert.match(event.message, /2\.4\.1.*备份.*重新启动/);
+        assert.match(event.message, new RegExp(`${versionPattern}.*备份.*重新启动`));
         resolve(event.message);
       } catch (error) { reject(error); }
     });
@@ -297,17 +343,19 @@ async function fixtureContext(scenario) {
   await closeServer(web);
   const port = await listen(server);
   await Promise.all([mkdir(path.join(profile, 'data'), { recursive: true }), mkdir(installation)]);
-  await Promise.all(Object.entries(healthyFiles).map(([filename, content]) => writeFile(path.join(profile, filename), JSON.stringify(content))));
-  await writeFile(path.join(root, 'fixture.json'), JSON.stringify({ token, port, scenario }));
+  const startingFiles = structuredClone(healthyFiles);
+  if (existingSqlite) startingFiles['data/health.json'].data.habitGroups = ['合成验收', '合成空分组'];
+  await Promise.all(Object.entries(startingFiles).map(([filename, content]) => writeFile(path.join(profile, filename), JSON.stringify(content))));
+  await writeFile(path.join(root, 'fixture.json'), JSON.stringify({ token, port, scenario, stage: stageName }));
   await copyFile(oldExe, executable);
-  const child = spawn(executable, ['--data-dir', profile], {
-    windowsHide: true, stdio: 'ignore', env: { ...process.env,
+  const env = { ...process.env,
+      SLOWLY_HEALTH_INSTANCE_ISOLATED: '1',
       SLOWLY_P02_FIXTURE_ROOT: root, SLOWLY_P02_FIXTURE_TOKEN: token,
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-address=127.0.0.1 --remote-debugging-port=${debugPort}`,
-    },
-  });
+  };
+  const child = spawn(executable, ['--data-dir', profile], { windowsHide: true, stdio: 'ignore', env });
   child.on('error', error => { child.launchError = error; });
-  return { root, profile, executable, child, debugPort, sockets: new Set(), server, control };
+  return { root, profile, executable, child, debugPort, sockets: new Set(), server, control, env };
 }
 
 const cleanupCommand = Buffer.from(String.raw`
@@ -318,9 +366,9 @@ Get-CimInstance -ClassName Win32_Process -Filter "Name = 'SlowlyHealth.exe' OR N
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 `, 'utf16le').toString('base64');
 
-async function cleanup(context, passed) {
+async function cleanup(context, passed, preserve = false) {
   for (const ws of context.sockets) ws.close();
-  await closeServer(context.server);
+  if (context.server) await closeServer(context.server);
   const installation = path.dirname(context.executable);
   assert.equal(path.dirname(context.root), parent);
   assert(path.basename(context.root).startsWith('slowly-p02-update-qa-'));
@@ -332,23 +380,104 @@ async function cleanup(context, passed) {
     processProbe.once('error', resolve);
     processProbe.once('close', resolve);
   });
-  if (passed) {
+  if (passed && !preserve) {
     assert.equal(await realpath(context.root), context.root);
     await rm(context.root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
-  } else {
-    report.failedFixture = context.root;
+  } else if (!passed) {
+    report.failedFixture = official ? path.basename(context.root) : context.root;
     console.error(`Synthetic failed fixture retained: ${context.root}`);
   }
 }
 
 async function errorCase(context, client, mode, pattern) {
   context.control.mode = mode;
-  await check(client, /发现桌面版 2\.4\.1/);
+  await check(client, candidatePattern);
   await confirmInstall(client, true);
   const note = await message(client, pattern);
   assert.equal(sha(await readFile(context.executable)), oldSha);
   assert(context.control.events.some(event => event.mode === mode && event.url.startsWith('/assets/')));
   pass(mode, { message: note });
+}
+
+async function dataApi(client, action, payload = {}) {
+  return client.evaluate(`updateApi(${JSON.stringify('/api/data/' + action)}, ${JSON.stringify(payload)})`);
+}
+
+async function updateSyntheticRecord(client, state, day, note) {
+  const data = structuredClone(state.data);
+  data.days[day] = { ...data.days['2026-12-13'], note };
+  return client.evaluate(`updateApi('/api/save', ${JSON.stringify({ revision: state.revision, data })})`);
+}
+
+async function desktopState(client) {
+  return client.evaluate(`fetch('/api/state').then(response => response.json())`);
+}
+
+async function exerciseStorage(context, client) {
+  await client.click('#tab-privacy');
+  await until('SQLite privacy panel refreshes', async () => /SQLite/.test(await content(client, '#privacyStorage')));
+  const info = await dataApi(client, 'info');
+  assert.equal(info.storage, 'SQLite');
+  assert.equal(info.stats.days, 2);
+  assert.equal(info.stats.rests, 5);
+  assert(info.backups.some(backup => backup.reason === 'migration'));
+  assert.equal((await dataApi(client, 'check')).ok, true);
+  await screenshot(client, '05-数据与隐私.png');
+  await client.click('#privacyBackup');
+  const saved = await until('manual backup appears', async () =>
+    (await dataApi(client, 'info')).backups.find(backup => backup.reason === 'manual'));
+  const current = (await dataApi(client, 'export')).record;
+  await updateSyntheticRecord(client, current, '2026-12-15', '等待恢复的合成记录');
+  const preview = await dataApi(client, 'restore-preview', { id: saved.id });
+  assert.equal(preview.stats.days, 2);
+  const restored = await dataApi(client, 'restore', { id: preview.id, token: preview.token });
+  assert.equal(restored.ok, true);
+  const result = (await dataApi(client, 'export')).record;
+  assert.deepEqual(result.data, current.data);
+  assert.equal(result.timer.deadline, null);
+  assert((await dataApi(client, 'info')).backups.some(backup => backup.reason === 'before-restore'));
+  await updateSyntheticRecord(client, result, '2026-12-15', '新版写入的合成身体记录');
+  assert.equal((await dataApi(client, 'export')).record.data.days['2026-12-15'].note, '新版写入的合成身体记录');
+  assert.equal(JSON.parse(await readFile(path.join(context.profile, 'data', 'health.json'), 'utf8'))
+    .data.days['2026-12-15'].note, '新版写入的合成身体记录');
+  pass('SQLite panel, statistics, full export, integrity, manual backup and verified restore on the updated EXE');
+}
+
+async function stopFloat(floating, context) {
+  await floating.click('#exit').catch(error => assert.match(error.message, /target closed|socket/));
+  await until('isolated application closes after the float exit action', async () => {
+    try { return !(await pages(context.debugPort)).length; }
+    catch { return true; }
+  });
+}
+
+async function showFixtureVersion(context, executable, version) {
+  await until(`installation can be switched to ${version}`, async () => {
+    await copyFile(executable, context.executable);
+    return true;
+  });
+  const child = spawn(context.executable, ['--data-dir', context.profile, '--no-update-check'], {
+    windowsHide: true, stdio: 'ignore', env: context.env,
+  });
+  child.on('error', error => { child.launchError = error; });
+  const floating = await float(context);
+  if (child.launchError) throw child.launchError;
+  const client = await workbench(context, floating);
+  const state = await desktopState(client);
+  assert.equal(state.version, version);
+  return { floating, client, state };
+}
+
+async function verifyLegacyReturn(context) {
+  const legacy = await showFixtureVersion(context, oldExe, oldVersion);
+  assert.equal(legacy.state.data.days['2026-12-15'].note, '新版写入的合成身体记录');
+  await updateSyntheticRecord(legacy.client, legacy.state, '2026-12-17', '回到旧版后写入的合成记录');
+  await stopFloat(legacy.floating, context);
+  const reused = await showFixtureVersion(context, values.new, newVersion);
+  assert.equal(reused.state.data.days['2026-12-15'].note, '新版写入的合成身体记录');
+  assert.equal(reused.state.data.days['2026-12-17'].note, '回到旧版后写入的合成记录');
+  await stopFloat(reused.floating, context);
+  pass('Older EXE reopens new P03 records and P03 preserves subsequent legacy writes');
 }
 
 async function verify(scenario) {
@@ -364,10 +493,10 @@ async function verify(scenario) {
 
     const client = await workbench(context, floating);
     await client.click('#updateOpen');
-    await message(client, /发现桌面版 2\.4\.1/);
+    await message(client, candidatePattern);
     assert.equal(await content(client, '#updateVersion'), `当前桌面版 ${oldVersion}`);
-    assert.match(await content(client, '#updateDialog'), /最新桌面版 2\.4\.1/);
-    assert.match(await content(client, '#updateNotes'), /P02 隔离验收/);
+    assert.match(await content(client, '#updateDialog'), new RegExp(`最新桌面版 ${versionPattern}`));
+    assert((await content(client, '#updateNotes')).includes(`${stageName} 隔离验收`));
     assert.equal(await visible(client, '#updateInstall'), true);
     if (scenario === 'upgrade') {
       pass('Current version, newest desktop version and release notes ignore the higher web-only release');
@@ -396,7 +525,7 @@ async function verify(scenario) {
       await errorCase(context, client, 'interrupted', /操作失败.*下载|操作失败.*完整性|操作失败.*校验|操作失败.*网络/);
 
       context.control.mode = 'available';
-      await check(client, /发现桌面版 2\.4\.1/);
+      await check(client, candidatePattern);
       const requests = context.control.events.filter(event => event.url.startsWith('/assets/')).length;
       await confirmInstall(client, false);
       await delay(500);
@@ -407,7 +536,7 @@ async function verify(scenario) {
       await client.click('#start');
       await until('workbench timer running', async () => /暂停/.test(await content(client, '#start')));
       await client.click('#updateOpen');
-      await check(client, /发现桌面版 2\.4\.1/);
+      await check(client, candidatePattern);
       await client.click('#updateInstall');
       await message(client, /暂停或完成后再更新/);
       assert.equal(context.control.events.filter(event => event.url.startsWith('/assets/')).length, requests);
@@ -416,21 +545,30 @@ async function verify(scenario) {
       await client.click('#start');
       await until('workbench timer paused', async () => !/暂停/.test(await content(client, '#start')));
       await client.click('#updateOpen');
-      await check(client, /发现桌面版 2\.4\.1/);
+      await check(client, candidatePattern);
       pass('Running timer blocks update and paused timer permits it');
     }
 
     const positionName = 'desktop-window.json';
     const positionFile = path.join(context.profile, positionName);
     const position = JSON.parse(await readFile(positionFile, 'utf8'));
+    if (p05) {
+      const form = {
+        recordedAt: '2026-12-13T12:00', body: '合成升级日记',
+        bodyDelta: { ops: [{ insert: '合成升级日记', attributes: { bold: true } }, { insert: '\n' }] },
+      };
+      await client.evaluate(`updateApi('/api/mood/save', ${JSON.stringify(form)})`);
+    }
+    const sqliteBaseline = existingSqlite ? (await dataApi(client, 'export')).record : null;
     const before = await fileHashes(context.profile);
     await confirmInstall(client, true);
-    const expectedVersion = scenario === 'rollback' ? oldVersion : newVersion;
-    const expectedStatus = scenario === 'rollback' ? 'rolled-back' : 'installed';
+    const rolledBack = scenario.startsWith('rollback');
+    const expectedVersion = rolledBack ? oldVersion : newVersion;
+    const expectedStatus = rolledBack ? 'rolled-back' : 'installed';
     const result = await until('updater records its final result', async () =>
       JSON.parse(await readFile(path.join(context.profile, 'desktop-update-result.json'), 'utf8')), 90000);
     assert.equal(result.status, expectedStatus, result.message);
-    assert.equal(sha(await readFile(context.executable)), scenario === 'rollback' ? oldSha : newSha);
+    assert.equal(sha(await readFile(context.executable)), rolledBack ? oldSha : newSha);
     const after = await fileHashes(context.profile);
     for (const filename of Object.keys(before)) {
       if (filename !== positionName) assert.equal(after[filename], before[filename], `Active profile bytes changed for ${filename}`);
@@ -444,7 +582,7 @@ async function verify(scenario) {
       assert.equal(manifest[filename], hash);
       assert.equal(sha(await readFile(path.join(backup, 'files', filename))), hash);
     }
-    if (scenario === 'rollback') {
+    if (rolledBack) {
       assert.equal(await readFile(path.join(context.root, 'simulated-startup-failure'), 'ascii'), newVersion);
     } else {
       assert.equal(await readFile(path.join(path.dirname(context.executable), path.basename(backup), 'ready'), 'ascii'), newVersion);
@@ -461,20 +599,46 @@ async function verify(scenario) {
       (await content(reopened, '#updateVersion')) === `当前桌面版 ${expectedVersion}` &&
       (await content(reopened, '#updateDialog')).includes(result.message));
     pass(`${scenario}: restarted Windows workbench confirms version and result`);
-    await screenshot(reopened, scenario === 'rollback' ? '04-新版未启动已回退.png' : '03-桌面新版安装确认.png');
+    await screenshot(reopened, p03 && rolledBack ? `${scenario}.png` :
+      rolledBack ? '04-新版未启动已回退.png' : '03-桌面新版安装确认.png');
     if (scenario === 'upgrade') {
       await check(reopened, /已是最新/);
       assert.equal(await visible(reopened, '#updateInstall'), false);
       pass('The installed version does not offer itself again');
     }
     await reopened.click('#updateClose');
-    await reopenedFloat.click('#exit').catch(error => {
-      assert.match(error.message, /target closed|socket/);
-    });
-    await until('restarted application exits after the float shutdown action', async () => {
-      try { return !(await pages(context.debugPort)).length; }
-      catch { return true; }
-    });
+    if (p03) {
+      const database = path.join(context.profile, 'data', 'health.sqlite3');
+      const databasePresent = await access(database).then(() => true, () => false);
+      assert.equal(databasePresent, scenario !== 'rollback-before-migration');
+      pass(`${scenario}: migration boundary and legacy snapshot verified`, { databasePresent });
+      if (!rolledBack) await exerciseStorage(context, reopened);
+    }
+    if (existingSqlite) {
+      const sqlite = 'data/health.sqlite3';
+      assert.match(manifest[sqlite], /^[0-9a-f]{64}$/);
+      assert.equal(sha(await readFile(path.join(backup, 'files', sqlite))), manifest[sqlite]);
+      const exported = (await dataApi(reopened, 'export')).record;
+      assert.equal(exported.revision, sqliteBaseline.revision);
+      assert.deepEqual(exported.data, sqliteBaseline.data);
+      assert.deepEqual(exported.data.habitGroups, ['合成验收', '合成空分组']);
+      assert.equal(exported.timer.deadline, null);
+      assert.equal(exported.timer.remaining, sqliteBaseline.timer.remaining);
+      assert.equal((await dataApi(reopened, 'check')).ok, true);
+      pass(`${scenario}: verified SQLite snapshot, historical data, habit groups, paused timer and database integrity`);
+    }
+    if (p05) {
+      const journal = await reopened.evaluate(`updateApi('/api/mood/list', {})`);
+      assert.equal(journal.entries.length, 1);
+      assert.equal(journal.entries[0].body, '合成升级日记');
+      assert(journal.entries[0].bodyDelta.ops.some(op => op.attributes?.bold));
+      if (!rolledBack) {
+        assert((await reopened.evaluate(`updateApi('/api/health/list', {})`)).indicators.length > 0);
+      }
+      pass(`${scenario}: rich diary survives and the selected health profile version starts cleanly`);
+    }
+    await stopFloat(reopenedFloat, context);
+    if (p03 && !rolledBack) await verifyLegacyReturn(context);
     verified = true;
   } catch (error) {
     const log = await readFile(path.join(context.profile, 'desktop.log'), 'utf8').catch(() => '');
@@ -487,8 +651,303 @@ async function verify(scenario) {
   }
 }
 
+const downloadOfficialRelease = String.raw`
+import json
+import sys
+from pathlib import Path
+
+from desktop_build import TRUSTED_RELEASE_KEYS
+from desktop_update import (EXE_NAME, MAX_EXE_BYTES, OFFICIAL_REPO, SIGNATURE_NAME, download_asset,
+                            exact_asset, signed_payload, verify_signature)
+from launcher import open_remote, read_remote
+from tools.desktop_release_artifact import read_artifact
+
+version, destination = sys.argv[1:]
+tag = f'desktop-v{version}'
+api = f'https://api.github.com/repos/{OFFICIAL_REPO}/releases'
+release = json.loads(read_remote(f'{api}/tags/{tag}'))
+if release.get('tag_name') != tag or release.get('draft') is not False or release.get('prerelease') is not False:
+    raise ValueError(f'The public stable GitHub release {tag} is unavailable')
+package = exact_asset(release, tag, EXE_NAME, MAX_EXE_BYTES)
+signature = exact_asset(release, tag, SIGNATURE_NAME, 1024)
+if len(release.get('assets', [])) != 2 or not package or not signature:
+    raise ValueError(f'The released attachments for {tag} are invalid')
+legacy = json.loads(read_remote(f'{api}/latest'))
+if legacy.get('tag_name') != 'v2.3.1' or [asset['name'] for asset in legacy['assets']] != ['slowly-health.html']:
+    raise ValueError('The prior web Release or its Latest status has changed')
+path = Path(destination)
+path.mkdir(parents=True, exist_ok=False)
+download_asset(signature, open_remote, path / SIGNATURE_NAME)
+if not verify_signature(signed_payload(version, package.size, package.digest),
+                        (path / SIGNATURE_NAME).read_bytes(), TRUSTED_RELEASE_KEYS):
+    raise ValueError(f'Windows CNG rejected the signature on {tag}')
+download_asset(package, open_remote, path / EXE_NAME)
+artifact = read_artifact(path / EXE_NAME, version, production_public_keys=Path('desktop_release_keys.json'))
+if artifact['digest'] != package.digest:
+    raise ValueError(f'The verified executable does not match the published SHA-256 for {tag}')
+print(json.dumps({'tag': tag, 'releaseUrl': release['html_url'], 'sha256': artifact['digest'],
+                  'signatureSha256': signature.digest, 'releaseNotes': release.get('body') or '',
+                  'webLatest': legacy['tag_name']}))
+`;
+
+async function officialAsset(root, version) {
+  const download = await mkdtemp(path.join(root, `github-${version}-`));
+  const folder = path.join(download, 'release');
+  let stdout;
+  try {
+    ({ stdout } = await promisify(execFile)(values.python, ['-X', 'utf8', '-c', downloadOfficialRelease, version, folder], {
+      cwd: fileURLToPath(new URL('..', import.meta.url)), windowsHide: true, timeout: 240000, maxBuffer: 1024 * 1024,
+    }));
+  } catch (error) {
+    const lastLine = error.stderr?.trim().split('\n').at(-1)?.trim();
+    throw new Error(`Could not verify public GitHub release desktop-v${version}: ${lastLine || error.code || 'download failed'}`);
+  }
+  const metadata = JSON.parse(stdout);
+  assert.equal(metadata.releaseUrl, `${releasesUrl}/tag/desktop-v${version}`);
+  report.builds[version] = metadata;
+  pass(`${metadata.tag}: official GitHub assets, Windows signature and unchanged web Latest verified`);
+  return { ...metadata, executable: path.join(folder, exeName) };
+}
+
+async function launchOfficial(root, noUpdateCheck = false) {
+  const profile = path.join(root, 'profile');
+  const executable = path.join(root, 'application', exeName);
+  const reservation = createServer();
+  const debugPort = await listen(reservation);
+  await closeServer(reservation);
+  const args = ['--data-dir', profile];
+  if (noUpdateCheck) args.push('--no-update-check');
+  const child = spawn(executable, args, {
+    windowsHide: true, stdio: 'ignore', env: { ...process.env,
+      SLOWLY_HEALTH_INSTANCE_ISOLATED: '1',
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-address=127.0.0.1 --remote-debugging-port=${debugPort}`,
+    },
+  });
+  child.on('error', error => { child.launchError = error; });
+  return { root, profile, executable, child, debugPort, sockets: new Set() };
+}
+
+async function verifyFormalMigration() {
+  const root = await mkdtemp(path.join(parent, 'slowly-p02-update-qa-'));
+  const profile = path.join(root, 'profile');
+  const installation = path.join(root, 'application');
+  const executable = path.join(installation, exeName);
+  const formal = await readFile(values['formal-old']);
+  assert.equal(sha(formal), 'f904128a8a7eb14bcf3c327b47948e26d3f6fea6a7f008d56d5d1cdb9808b96e');
+  await Promise.all([mkdir(installation), mkdir(path.join(profile, 'data'), { recursive: true })]);
+  await Promise.all(Object.entries(healthyFiles).map(([filename, content]) =>
+    writeFile(path.join(profile, filename), JSON.stringify(content), { flag: 'wx' })));
+  await writeFile(executable, formal, { flag: 'wx' });
+  let context = await launchOfficial(root, true);
+  let passed = false;
+  try {
+    let floating = await float(context);
+    let workbenchClient = await workbench(context, floating);
+    const original = await desktopState(workbenchClient);
+    assert.equal(original.version, '2.4.1');
+    assert.equal(original.data.days['2026-12-13'].note, 'P02 合成身体记录');
+    await stopFloat(floating, context);
+    await until('the official baseline EXE exits', () => context.child.exitCode === 0);
+    await cleanup(context, true, true);
+    await copyFile(values['acceptance-exe'], executable);
+    context = await launchOfficial(root, true);
+    floating = await float(context);
+    workbenchClient = await workbench(context, floating);
+    const upgraded = await desktopState(workbenchClient);
+    assert.equal(upgraded.version, newVersion);
+    assert.equal(upgraded.dataManagement, true);
+    assert.deepEqual(upgraded.data, original.data);
+    assert.equal(upgraded.timer.remaining, original.timer.remaining);
+    const summary = await dataApi(workbenchClient, 'info');
+    assert(summary.backups.some(backup => backup.reason === 'migration'));
+    assert.equal((await dataApi(workbenchClient, 'check')).ok, true);
+    await stopFloat(floating, context);
+    pass('Downloaded official 2.4.1 EXE profile migrates when started with the clean 2.5.0 candidate', {
+      baselineSha256: sha(formal), version: upgraded.version, days: summary.stats.days,
+    });
+    passed = true;
+  } finally {
+    await cleanup(context, passed);
+  }
+}
+
+async function closeOfficial(context, floating, client) {
+  await client.click('#updateClose');
+  await floating.click('#exit').catch(error => assert.match(error.message, /target closed|socket/));
+  await until('the isolated application closes after the float exit action', async () => {
+    try { return !(await pages(context.debugPort)).length; }
+    catch { return true; }
+  });
+}
+
+async function verifyOfficial() {
+  const first = official === 'first';
+  const freshProfile = first || direct;
+  if (first) {
+    const existing = await access(values.session).then(() => true, error => {
+      if (error.code === 'ENOENT') return false;
+      throw error;
+    });
+    assert(!existing, 'An official first-install session already exists. Keep it for --official upgrade.');
+  }
+  const stored = freshProfile ? null : JSON.parse(await readFile(values.session, 'utf8'));
+  const root = freshProfile ? await mkdtemp(path.join(parent, 'slowly-p02-update-qa-')) : stored.root;
+  assert.equal(path.dirname(root), parent);
+  assert(path.basename(root).startsWith('slowly-p02-update-qa-'));
+  assert.equal(await realpath(root), root);
+  const installation = path.join(root, 'application');
+  const executable = path.join(installation, exeName);
+  const profile = path.join(root, 'profile');
+  let context;
+  let verified = false;
+  try {
+    if (freshProfile) {
+      const original = await officialAsset(root, oldVersion);
+      await Promise.all([mkdir(installation), mkdir(path.join(profile, 'data'), { recursive: true })]);
+      await Promise.all(Object.entries(healthyFiles).map(([filename, content]) =>
+        writeFile(path.join(profile, filename), JSON.stringify(content), { flag: 'wx' })));
+      await copyFile(original.executable, executable);
+    } else {
+      assert.deepEqual(await fileHashes(profile), stored.profileFiles, 'Use the same synthetic profile from the first official launch');
+      assert.equal(sha(await readFile(executable)), stored.release.sha256, 'Use the original GitHub download for the update');
+      report.builds[oldVersion] = stored.release;
+    }
+    if (!first) await officialAsset(root, newVersion);
+
+    context = await launchOfficial(root);
+    const floating = await float(context);
+    if (context.child.launchError) throw context.child.launchError;
+    const client = await workbench(context, floating);
+    const offeredVersion = first ? oldVersion : newVersion;
+    const detected = await until('automatic release check records an official result without clicking Check', async () => {
+      const state = await client.evaluate(`fetch('/api/state').then(response => response.json())`);
+      return state.desktopUpdate?.latestVersion === offeredVersion && state.desktopUpdate;
+    }, 55000);
+    assert.equal(detected.currentVersion, oldVersion);
+    assert.equal(detected.available, !first);
+    assert.equal(detected.releaseUrl, report.builds[offeredVersion].releaseUrl);
+    pass(`Startup automatically found official ${offeredVersion}`, { message: detected.message });
+
+    await client.click('#updateOpen');
+    const pattern = first ? /已是最新/ : candidatePattern;
+    await message(client, pattern);
+    const manual = await check(client, pattern, 55000);
+    assert.equal(await content(client, '#updateVersion'), `当前桌面版 ${oldVersion}`);
+    assert.match(await content(client, '#updateDialog'), new RegExp(`最新桌面版 ${offeredVersion.replaceAll('.', '\\.')}`));
+    assert.equal(await content(client, '#updateNotes'), report.builds[offeredVersion].releaseNotes.trim());
+    assert.equal(await visible(client, '#updateInstall'), !first);
+    pass('Manual check and GitHub release notes verified', { message: manual });
+    await screenshot(client, direct ? `正式版${oldVersion}-发现${newVersion}.png` :
+      first ? '正式版240-已是最新.png' : '正式版240-发现241.png');
+
+    if (first) {
+      await closeOfficial(context, floating, client);
+      await until('the downloaded EXE has ended cleanly', () => context.child.exitCode === 0);
+      const state = { root, release: report.builds[oldVersion], profileFiles: await fileHashes(profile) };
+      await writeFile(values.session, JSON.stringify(state, null, 2) + '\n', { flag: 'wx' });
+      pass('Downloaded 2.4.0 starts and preserves the synthetic profile for online upgrade', { profileFiles: state.profileFiles });
+    } else {
+      const original = direct ? await desktopState(client) : null;
+      if (direct) {
+        assert.equal(original.version, oldVersion);
+        assert.equal(original.data.days['2026-12-13'].note, 'P02 合成身体记录');
+        assert.equal(original.data.days['2026-12-14'].values.h1, 3);
+        assert.equal(original.timer.running, false, 'The seeded work timer must be paused before installing');
+        if (expectMigration) {
+          assert(!original.dataManagement);
+          await assert.rejects(access(path.join(profile, 'data', 'health.sqlite3')), { code: 'ENOENT' });
+        }
+      }
+      const positionFile = path.join(profile, 'desktop-window.json');
+      const position = JSON.parse(await readFile(positionFile, 'utf8'));
+      const before = await fileHashes(profile);
+      await confirmInstall(client, true);
+      const result = await until('official online updater finishes the actual Windows replacement', async () =>
+        JSON.parse(await readFile(path.join(profile, 'desktop-update-result.json'), 'utf8')), 180000);
+      assert.equal(result.status, 'installed', result.message);
+      assert.equal(sha(await readFile(executable)), report.builds[newVersion].sha256, 'Installed EXE equals authentic GitHub attachment');
+      const after = await fileHashes(profile);
+      for (const filename of Object.keys(before)) {
+        if (filename === 'desktop-window.json' || (expectMigration && filename === 'data/health.json')) continue;
+        assert.equal(after[filename], before[filename], filename);
+      }
+      assert.deepEqual(JSON.parse(await readFile(positionFile, 'utf8')), position);
+      const backup = await realpath(result.backup);
+      assert.equal(path.dirname(backup), path.join(profile, 'backup', 'desktop-updates'));
+      const manifest = JSON.parse(await readFile(path.join(backup, 'files.json'), 'utf8'));
+      for (const [filename, hash] of Object.entries(direct ? before : after)) {
+        const backupBytes = await readFile(path.join(backup, 'files', filename));
+        assert.equal(sha(backupBytes), manifest[filename], filename);
+        if (direct && filename === 'desktop-window.json') {
+          // The old app flushes native placement on exit and can reformat the JSON.
+          assert.deepEqual(JSON.parse(backupBytes), position);
+        } else {
+          assert.equal(manifest[filename], hash, filename);
+        }
+      }
+      assert.equal(await readFile(path.join(installation, path.basename(backup), 'ready'), 'ascii'), newVersion);
+      pass('Online installation uses the exact published EXE, preserves float position and backs up the previous profile', {
+        before, after, installedSha256: report.builds[newVersion].sha256, floatPosition: position.position,
+        updaterResult: result.status, message: result.message,
+      });
+
+      const reopenedFloat = await float(context, floating.id);
+      const reopened = await workbench(context, reopenedFloat);
+      await reopened.click('#updateOpen');
+      await until('restarted application reports installed version and update result', async () =>
+        (await content(reopened, '#updateVersion')) === `当前桌面版 ${newVersion}` &&
+        (await content(reopened, '#updateDialog')).includes(result.message));
+      const latest = await check(reopened, /已是最新/, 55000);
+      assert.equal(await visible(reopened, '#updateInstall'), false);
+      pass(`Restarted ${newVersion} verifies official status again and offers no duplicate installation`, { message: latest });
+      await screenshot(reopened, direct ? `正式版${newVersion}-在线更新成功.png` : '正式版241-在线更新成功.png');
+      if (direct) {
+        const upgraded = await desktopState(reopened);
+        assert.equal(upgraded.version, newVersion);
+        assert.deepEqual(upgraded.data, original.data);
+        for (const field of ['phase', 'running', 'remaining', 'deadline', 'seq', 'clock', 'sound']) {
+          assert.equal(upgraded.timer[field], original.timer[field], `Timer ${field}`);
+        }
+        pass('Restarted application preserves synthetic habits, body history, timer and settings', {
+          habits: upgraded.data.habits.length, days: Object.keys(upgraded.data.days).length,
+          timerRemaining: upgraded.timer.remaining,
+        });
+        if (expectMigration) {
+          await access(path.join(profile, 'data', 'health.sqlite3'));
+          assert.equal(upgraded.dataManagement, true);
+          const info = await dataApi(reopened, 'info');
+          assert.equal(info.storage, 'SQLite');
+          assert(info.backups.some(backup => backup.reason === 'migration'));
+          assert.equal((await dataApi(reopened, 'check')).ok, true);
+          pass('Migrated SQLite archive has a migration backup and passes integrity checking', { days: info.stats.days });
+        }
+        if (expectDiary) {
+          assert.equal(upgraded.moodJournal, true);
+          await reopened.click('#updateClose');
+          await reopened.click('#tab-mood');
+          const diary = await reopened.evaluate(`localApi('/api/mood/list', {})`);
+          assert.deepEqual(diary.entries, []);
+          await screenshot(reopened, `正式版${newVersion}-心情日记.png`);
+          await reopened.click('#updateOpen');
+          pass('Mood diary opens on the updated application with an empty synthetic journal');
+        }
+      }
+      await closeOfficial(context, reopenedFloat, reopened);
+      if (!direct) await unlink(values.session);
+    }
+    verified = true;
+  } finally {
+    if (context) await cleanup(context, verified, first);
+    else if (!verified) report.failedFixture = path.basename(root);
+  }
+}
+
 try {
-  for (const scenario of values.scenario ? [values.scenario] : ['upgrade', 'rollback']) await verify(scenario);
+  if (official) await verifyOfficial();
+  else {
+    if (values['formal-old']) await verifyFormalMigration();
+    for (const scenario of values.scenario ? [values.scenario] : fixtureScenarios) await verify(scenario);
+  }
   report.status = 'passed';
 } catch (error) {
   report.status = 'failed';
@@ -498,5 +957,9 @@ try {
 } finally {
   report.finished = new Date().toISOString();
   await mkdir(values.out, { recursive: true });
-  await writeFile(path.join(values.out, 'p02-windows-update-fixture.json'), JSON.stringify(report, null, 2) + '\n');
+  const filename = direct ? `github-desktop-update-${oldVersion}-to-${newVersion}.json` : official ? `p02-github-update-${official}.json` : {
+    P02: 'p02-windows-update-fixture.json', P03: 'p03-windows-migration.json', P04: 'p04-windows-update-fixture.json',
+    P05: 'p05-windows-update-fixture.json',
+  }[stageName];
+  await writeFile(path.join(values.out, filename), JSON.stringify(report, null, 2) + '\n');
 }
