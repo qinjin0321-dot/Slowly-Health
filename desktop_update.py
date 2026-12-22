@@ -48,6 +48,20 @@ ADDITIONAL_PROFILE_FILES = ('data-backup.json', DATABASE_FILE, *DATABASE_SIDECAR
 NETWORK_ERRORS = (OSError, HTTPException)
 
 
+def rate_limit_wait(error):
+    if not isinstance(error, HTTPError) or error.code not in (403, 429):
+        return None
+    headers = error.headers or {}
+    retry_after = headers.get('Retry-After', '')
+    exhausted = headers.get('X-RateLimit-Remaining') == '0'
+    if error.code == 403 and not exhausted and not retry_after:
+        return None
+    retry = int(retry_after) if re.fullmatch(r'[0-9]{1,12}', retry_after) else 0
+    reset_at = headers.get('X-RateLimit-Reset', '') if exhausted else ''
+    remaining = int(reset_at) - time.time() if re.fullmatch(r'[0-9]{1,12}', reset_at) else 0
+    return max(0, retry, remaining) or 60
+
+
 def network_error(error, *, download=False):
     reason = error.reason if isinstance(error, URLError) else error
     action = '下载更新包' if download else '检查桌面更新'
@@ -56,8 +70,10 @@ def network_error(error, *, download=False):
     if isinstance(reason, (TimeoutError, SocketTimeout)):
         return f'{action}超时，请检查网络后重试。'
     if isinstance(error, HTTPError):
-        if error.code in (403, 429):
-            return f'{action}暂不可用，GitHub 拒绝了请求或限制了访问频率。请稍后重试。'
+        if rate_limit_wait(error) is not None:
+            return f'{action}暂不可用，GitHub 暂时限制了访问频率。可打开 GitHub 发布页查看。'
+        if error.code == 403:
+            return f'{action}暂不可用，GitHub 拒绝了本次请求。可打开 GitHub 发布页查看。'
         return f'{action}失败，GitHub 返回 HTTP {error.code}。请稍后重试。'
     if download:
         return '更新下载中断，请检查网络或安装目录的可用空间后重试。当前版本仍可使用。'
@@ -196,6 +212,7 @@ class DesktopUpdater:
         self.candidate = None
         self.latest = None
         self.staged = None
+        self.retry_check_after = 0
         self.auto = True
         if self.config.exists():
             try:
@@ -243,6 +260,18 @@ class DesktopUpdater:
         self.latest = {'available': False, 'version': None, 'latestVersion': None, 'currentVersion': self.version,
                        'notes': '', 'releaseUrl': RELEASES, 'message': message}
         return self.latest
+
+    def wait_for_release_check(self):
+        if time.monotonic() < self.retry_check_after:
+            return self.latest
+        return None
+
+    def release_check_limited(self, seconds, feed_version=None):
+        self.retry_check_after = time.monotonic() + seconds
+        message = 'GitHub API 暂时限流。当前版本可以继续使用，可打开 GitHub 发布页确认正式版。'
+        if feed_version:
+            message = f'GitHub 发布动态中可见桌面版 {feed_version}。' + message
+        return self.unavailable(message)
 
     def result(self):
         try:

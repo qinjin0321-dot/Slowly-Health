@@ -21,9 +21,11 @@ try {
     New-Item -ItemType Directory -Force -Path $metaDir | Out-Null
     $metadata = Join-Path $metaDir 'desktop-build.json'
     [IO.File]::WriteAllText($metadata, (@{ version = $Version } | ConvertTo-Json -Compress))
+    $icon = Join-Path $PSScriptRoot 'installer/SlowlyHealth.ico'
 
     $options = @('--noconfirm', '--onefile', '--windowed', '--distpath', $DistPath,
         '--workpath', $WorkPath, '--specpath', $metaDir, '--name', 'SlowlyHealth',
+        '--icon', $icon, '--add-data', "${icon}:installer",
         '--add-data', "$(Join-Path $PSScriptRoot 'app/index.html'):app",
         '--add-data', "$(Join-Path $PSScriptRoot 'app/timer-float.html'):app",
         '--add-data', "$(Join-Path $PSScriptRoot 'app/health-workbench.js'):app",

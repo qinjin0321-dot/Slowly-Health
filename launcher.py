@@ -4,6 +4,7 @@ from collections import deque
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError, URLError
+from xml.etree import ElementTree
 import daily_plan
 import health_profile
 import mood_journal
@@ -127,6 +128,25 @@ def latest_desktop_release():
         if len(releases) < page_size:
             break
     return latest
+
+def desktop_release_feed_version():
+    from desktop_update import TAG_PREFIX, VERSION_PATTERN, version_parts
+
+    feed = read_remote(OFFICIAL_RELEASES + '.atom', 256 * 1024).decode('utf-8')
+    if '<!DOCTYPE' in feed or '<!ENTITY' in feed:
+        raise ValueError('GitHub 发布动态格式不正确。')
+    root = ElementTree.fromstring(feed)
+    prefix = f'{OFFICIAL_RELEASES}/tag/{TAG_PREFIX}'
+    versions = []
+    for link in root.findall('atom:entry/atom:link', {'atom': 'http://www.w3.org/2005/Atom'}):
+        url = link.get('href', '')
+        if link.get('rel', 'alternate') != 'alternate' or not url.startswith(prefix):
+            continue
+        version = url[len(prefix):]
+        if VERSION_PATTERN.fullmatch(version):
+            versions.append(version)
+    return max(versions, key=version_parts, default=None)
+
 
 def desktop_release_page():
     with open_remote(f'{OFFICIAL_RELEASES}/latest', 'text/html') as response:
@@ -398,11 +418,21 @@ class State:
         return {'available':True,'version':v,'notes':self.candidate['notes'],'message':'发现正式版本 '+v}
     def check_desktop(self):
         if self.desktop_updater is not None:
-            from desktop_update import NETWORK_ERRORS, network_error
+            from desktop_update import NETWORK_ERRORS, network_error, rate_limit_wait
 
+            waiting = self.desktop_updater.wait_for_release_check()
+            if waiting is not None:
+                return waiting
             try:
                 latest = latest_desktop_release()
             except NETWORK_ERRORS as error:
+                wait = rate_limit_wait(error)
+                if wait is not None:
+                    try:
+                        feed_version = desktop_release_feed_version()
+                    except NETWORK_ERRORS + (ValueError, ElementTree.ParseError):
+                        feed_version = None
+                    return self.desktop_updater.release_check_limited(wait, feed_version)
                 message = network_error(error)
                 self.desktop_updater.unavailable(message)
                 raise ValueError(message) from error

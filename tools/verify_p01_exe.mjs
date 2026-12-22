@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -27,6 +27,7 @@ const { values } = parseArgs({ options: {
   'p05-round3': { type: 'boolean' },
   'p05-float-plan': { type: 'boolean' },
   'p05-instance': { type: 'boolean' },
+  'setup-distribution': { type: 'boolean' },
 } });
 
 if (process.platform !== 'win32' || typeof WebSocket !== 'function') {
@@ -83,11 +84,18 @@ async function localPort() {
 }
 
 function start(port, executable = exe, dataDirectory = profile) {
+  const environment = { ...process.env };
+  if (values['setup-distribution']) {
+    for (const name of Object.keys(environment)) {
+      if (/^path$|^python/i.test(name)) delete environment[name];
+    }
+    environment.Path = path.join(process.env.SystemRoot, 'System32');
+  }
   const child = spawn(executable, ['--data-dir', dataDirectory, '--no-update-check'], {
     windowsHide: true,
     stdio: 'ignore',
     env: {
-      ...process.env,
+      ...environment,
       SLOWLY_HEALTH_INSTANCE_ISOLATED: scope ? '' : '1',
       ...(scope ? { SLOWLY_HEALTH_INSTANCE_TEST_SCOPE: scope } : {}),
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-address=127.0.0.1 --remote-debugging-port=${port}`,
@@ -125,8 +133,9 @@ public static class SlowlyP01WindowProbe {
     [DllImport("user32.dll")] private static extern bool EnumWindows(WindowCallback callback, IntPtr arg);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+    [DllImport("user32.dll", SetLastError = true)] private static extern bool PostMessage(IntPtr window, uint message, IntPtr wparam, IntPtr lparam);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr window, StringBuilder title, int limit);
-    public static string Find(uint[] ids, string expected) {
+    public static string Find(uint[] ids, string expected, bool close) {
         string result = "";
         EnumWindows(delegate(IntPtr window, IntPtr _) {
             uint pid;
@@ -136,23 +145,27 @@ public static class SlowlyP01WindowProbe {
             GetWindowText(window, title, title.Capacity);
             if (title.ToString() != expected) return true;
             result = window.ToInt64() + "/" + (IsWindowVisible(window) ? "1" : "0");
+            if (close && !PostMessage(window, 0x0010, IntPtr.Zero, IntPtr.Zero)) {
+                result = "";
+            }
             return false;
         }, IntPtr.Zero);
         return result;
     }
 }
 '@
-[SlowlyP01WindowProbe]::Find($ids, $env:SLOWLY_P01_QA_FLOAT_TITLE)
+[SlowlyP01WindowProbe]::Find($ids, $env:SLOWLY_P01_QA_WINDOW_TITLE, ($env:SLOWLY_P01_QA_CLOSE_WINDOW -eq '1'))
 `, 'utf16le').toString('base64');
 
-function nativeFloat(child) {
+function nativeWindow(child, title, close = false) {
   return new Promise((resolve, reject) => {
     const probe = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', probeCommand], {
       windowsHide: true,
       env: {
         ...process.env,
         SLOWLY_P01_QA_BOOT_PID: String(child.pid),
-        SLOWLY_P01_QA_FLOAT_TITLE: '慢一点 · 悬浮计时',
+        SLOWLY_P01_QA_WINDOW_TITLE: title,
+        SLOWLY_P01_QA_CLOSE_WINDOW: close ? '1' : '0',
       },
     });
     let stdout = '';
@@ -169,6 +182,8 @@ function nativeFloat(child) {
     });
   });
 }
+
+const nativeFloat = child => nativeWindow(child, '慢一点 · 悬浮计时');
 
 async function listPages(port) {
   const response = await fetch(`http://127.0.0.1:${port}/json/list`, {
@@ -400,8 +415,47 @@ async function verifyTimer() {
   await processExited(reopened.child);
 }
 
+async function verifySetupDistribution() {
+  const first = await launchFloat();
+  const native = await until('the collapsed float is visible', async () => (await nativeFloat(first.child))?.visible);
+  assert.equal(native, true);
+  await screenshot(first.client, '安装后首次启动.png');
+  record('Installed EXE starts in the existing collapsed float with no Python on the application PATH');
+
+  await first.client.click('#expand');
+  await until('the collapsed float can open its workbench', () => first.client.evaluate(`!document.querySelector('#details').hidden`));
+  await first.client.click('#show-main');
+  const item = await until('installed application opens its own workbench', async () => (await listPages(first.port)).find(workbenchPage));
+  const workbench = await connect(first.port, item);
+  const blank = await until('the workbench initializes its separate local profile', () => workbench.evaluate(`(() => {
+    if (typeof localApi !== 'function') return null;
+    return {
+      info: localApi('/api/data/info', {}),
+      journal: localApi('/api/mood/list', {}),
+      plans: localApi('/api/plan/list', {date: localDay()}),
+    };
+  })()`));
+  assert.equal(blank.info.storage, 'SQLite');
+  assert.equal(blank.info.stats.days, 0);
+  assert.equal(blank.info.stats.rests, 0);
+  assert.deepEqual(blank.journal.entries, []);
+  assert.deepEqual(blank.plans.items, []);
+  await access(path.join(profile, 'data', 'health.sqlite3'));
+  record('Fresh isolated user profile contains no health history, mood entries or plans', { storage: 'SQLite' });
+
+  await until('close just the test workbench window', () => nativeWindow(first.child, '慢一点 · 主工作台', true));
+  await until('the workbench closes before the float exits', async () => (await listPages(first.port)).length === 1);
+  await first.client.click('#exit').catch(error => {
+    if (!String(error.message).includes('target closed')) throw error;
+  });
+  await processExited(first.child);
+  record('Installed executable exits normally');
+}
+
 try {
-  if (values['p05-instance']) {
+  if (values['setup-distribution']) {
+    await verifySetupDistribution();
+  } else if (values['p05-instance']) {
     const { verifyInstances } = await import('./verify_p05_instance.mjs');
     await verifyInstances({ exe, root, profile, start, localPort, attachFloat, launchFloat, processExited,
       listPages, connect, until, nativeFloat, workbenchPage, screenshot, record });

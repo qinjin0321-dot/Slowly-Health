@@ -8,7 +8,9 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from app_instance import AppInstance, InstanceError, LaunchTarget, TEST_SCOPE_ENV, control_directory, executable_fingerprint
+from app_instance import (
+    AppInstance, InstanceError, LaunchTarget, TEST_SCOPE_ENV, WindowsProcess, control_directory, executable_fingerprint,
+)
 
 
 CHILD = r'''
@@ -152,10 +154,13 @@ class AppInstanceTests(unittest.TestCase):
         self._wait_for([marker.with_suffix('.active')])
         new = self._target(fingerprint='b' * 64, profile=self.root / 'other-profile')
         with self.instance.selection():
-            self.assertTrue(self.instance.choose(new, confirm=lambda old, target: old.profile != target.profile))
-            self.assertEqual(process.poll(), 0)
+            with WindowsProcess(self.instance.active_participant().pid) as previous:
+                self.assertTrue(self.instance.choose(new, confirm=lambda old, target: old.profile != target.profile))
+                self.assertTrue(previous.wait(0))
             with self.instance.register(new):
                 self.assertEqual(self.instance.active_participant().pid, os.getpid())
+        # A venv launcher can exit just after its registered Python child.
+        self.assertEqual(process.wait(timeout=5), 0)
         self.assertTrue(marker.with_suffix('.request').exists())
 
     def test_updater_ready_flag_never_prompts_or_closes_an_unrelated_owner(self):
