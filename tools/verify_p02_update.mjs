@@ -8,6 +8,7 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs, promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
+import { queryWindows, runQaInstaller, uninstallExecutable, uninstallQaFixture, verifyQaPackage } from './setup_qa_common.mjs';
 
 // Fixture mode uses the QA hook. Official mode downloads signed GitHub releases.
 const { values } = parseArgs({ options: {
@@ -18,6 +19,8 @@ const { values } = parseArgs({ options: {
   'expect-sqlite-migration': { type: 'boolean' }, 'expect-diary': { type: 'boolean' },
   p03: { type: 'boolean' }, p04: { type: 'boolean' }, p05: { type: 'boolean' },
   'formal-old': { type: 'string' }, 'acceptance-exe': { type: 'string' },
+  'fixture-installer': { type: 'string' },
+  'official-installer': { type: 'string' },
 } });
 assert(process.platform === 'win32' && typeof WebSocket === 'function', 'Use Windows with Node 22+, or Node 20 --experimental-websocket');
 assert(values.out, 'Provide --out');
@@ -29,6 +32,12 @@ const directOptions = [values['from-version'], values['to-version'], expectMigra
 const p03 = values.p03 === true;
 const p04 = values.p04 === true;
 const p05 = values.p05 === true;
+const fixtureInstaller = values['fixture-installer'];
+const officialInstaller = values['official-installer'];
+assert(!fixtureInstaller || (!official && p05), 'Installer scenarios use only the synthetic P05 fixture');
+assert(!officialInstaller || (direct && expectDiary && !expectMigration),
+  'Use --official-installer with an existing SQLite/diary release in --official direct --expect-diary mode');
+const setupAssetName = 'SlowlyHealth-Setup.exe';
 assert([p03, p04, p05].filter(Boolean).length <= 1, 'Select one fixture stage');
 const stageName = p05 ? 'P05' : p04 ? 'P04' : p03 ? 'P03' : 'P02';
 const existingSqlite = p04 || p05;
@@ -73,6 +82,7 @@ const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const oldSha = !official && sha(oldBytes);
 const newSha = !official && sha(newBytes);
 if (!official) assert.notEqual(oldSha, newSha, 'Two different fixture programs are required');
+if (fixtureInstaller) await verifyQaPackage(fixtureInstaller);
 const report = {
   status: 'running', started: new Date().toISOString(),
   builds: official ? {} : { [oldVersion]: oldSha, [newVersion]: newSha },
@@ -116,10 +126,12 @@ function closeServer(server) {
 
 function release(version, executable, sig) {
   const tag = `desktop-v${version}`;
+  const binaries = [[exeName, executable], [sigName, sig]];
+  if (fixtureInstaller) binaries.push([setupAssetName, Buffer.from('Unused third release asset for the installation fixture')]);
   return {
     tag_name: tag, draft: false, prerelease: false, html_url: `${releasesUrl}/tag/${tag}`,
     body: `${stageName} 隔离验收 · 桌面版 ${version}\n验证完整 Windows 程序更新与本机备份。`,
-    assets: [[exeName, executable], [sigName, sig]].map(([name, bytes]) => ({
+    assets: binaries.map(([name, bytes]) => ({
       name, size: bytes.length, state: 'uploaded', digest: `sha256:${sha(bytes)}`,
       browser_download_url: `${releasesUrl}/download/${tag}/${name}`,
     })),
@@ -347,7 +359,19 @@ async function fixtureContext(scenario) {
   if (existingSqlite) startingFiles['data/health.json'].data.habitGroups = ['合成验收', '合成空分组'];
   await Promise.all(Object.entries(startingFiles).map(([filename, content]) => writeFile(path.join(profile, filename), JSON.stringify(content))));
   await writeFile(path.join(root, 'fixture.json'), JSON.stringify({ token, port, scenario, stage: stageName }));
-  await copyFile(oldExe, executable);
+  try {
+    if (fixtureInstaller) {
+      await runQaInstaller(fixtureInstaller, root, installation, path.join(root, 'qa-setup.log'));
+      assert.equal(sha(await readFile(executable)), oldSha);
+      await uninstallExecutable(installation);
+      pass(`${scenario}: Inno Setup installed the original executable into the disposable application directory`);
+    } else {
+      await copyFile(oldExe, executable);
+    }
+  } catch (error) {
+    await closeServer(server);
+    throw error;
+  }
   const env = { ...process.env,
       SLOWLY_HEALTH_INSTANCE_ISOLATED: '1',
       SLOWLY_P02_FIXTURE_ROOT: root, SLOWLY_P02_FIXTURE_TOKEN: token,
@@ -380,6 +404,27 @@ async function cleanup(context, passed, preserve = false) {
     processProbe.once('error', resolve);
     processProbe.once('close', resolve);
   });
+  if (context.server && fixtureInstaller && passed) {
+    const archives = await fileHashes(context.profile);
+    const database = path.join(context.profile, 'data', 'health.sqlite3');
+    const databaseHash = sha(await readFile(database));
+    await uninstallQaFixture(context.root, installation, path.join(context.root, 'qa-uninstall.log'));
+    await assert.rejects(access(context.executable), error => error.code === 'ENOENT');
+    assert.deepEqual(await fileHashes(context.profile), archives);
+    assert.equal(sha(await readFile(database)), databaseHash);
+    pass('Installer uninstalls the replaced executable and preserves its SQLite database and synthetic profile');
+  }
+  if (context.ownsOfficialSetup) {
+    const archives = passed ? await fileHashes(context.profile) : null;
+    await uninstallQaFixture(context.root, installation, path.join(context.root, 'qa-uninstall.log'));
+    if (passed) {
+      await assert.rejects(access(context.executable), error => error.code === 'ENOENT');
+      assert.deepEqual(await setupRegistration(), []);
+      assert.deepEqual(await fileHashes(context.profile), archives);
+      assert.equal(sha(await readFile(path.join(context.profile, 'data', 'health.sqlite3'))), context.sqliteBeforeUninstall);
+      pass('Windows uninstall removes the updated program and registration while retaining the complete synthetic SQLite archive');
+    }
+  }
   if (passed && !preserve) {
     assert.equal(await realpath(context.root), context.root);
     await rm(context.root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
@@ -569,6 +614,11 @@ async function verify(scenario) {
       JSON.parse(await readFile(path.join(context.profile, 'desktop-update-result.json'), 'utf8')), 90000);
     assert.equal(result.status, expectedStatus, result.message);
     assert.equal(sha(await readFile(context.executable)), rolledBack ? oldSha : newSha);
+    if (fixtureInstaller) {
+      assert(!context.control.events.some(event => event.url.includes(setupAssetName)));
+      await uninstallExecutable(path.dirname(context.executable));
+      pass(`${scenario}: release offers a Setup attachment while updating the installed application executable in place`);
+    }
     const after = await fileHashes(context.profile);
     for (const filename of Object.keys(before)) {
       if (filename !== positionName) assert.equal(after[filename], before[filename], `Active profile bytes changed for ${filename}`);
@@ -670,7 +720,8 @@ if release.get('tag_name') != tag or release.get('draft') is not False or releas
     raise ValueError(f'The public stable GitHub release {tag} is unavailable')
 package = exact_asset(release, tag, EXE_NAME, MAX_EXE_BYTES)
 signature = exact_asset(release, tag, SIGNATURE_NAME, 1024)
-if len(release.get('assets', [])) != 2 or not package or not signature:
+setup = exact_asset(release, tag, 'SlowlyHealth-Setup.exe', MAX_EXE_BYTES)
+if not package or not signature or len(release['assets']) != (3 if setup else 2):
     raise ValueError(f'The released attachments for {tag} are invalid')
 legacy = json.loads(read_remote(f'{api}/latest'))
 if legacy.get('tag_name') != 'v2.3.1' or [asset['name'] for asset in legacy['assets']] != ['slowly-health.html']:
@@ -687,6 +738,7 @@ if artifact['digest'] != package.digest:
     raise ValueError(f'The verified executable does not match the published SHA-256 for {tag}')
 print(json.dumps({'tag': tag, 'releaseUrl': release['html_url'], 'sha256': artifact['digest'],
                   'signatureSha256': signature.digest, 'releaseNotes': release.get('body') or '',
+                  'setupSha256': setup.digest if setup else None,
                   'webLatest': legacy['tag_name']}))
 `;
 
@@ -780,6 +832,41 @@ async function closeOfficial(context, floating, client) {
   });
 }
 
+async function setupRegistration() {
+  return queryWindows(String.raw`
+    $id = '{D2E50573-4B9F-4E6C-BD3C-656BE019452A}_is1'
+    $keys = @('HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall',
+      'HKCU:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall')
+    $matches = @($keys | ForEach-Object {
+      $entry = Join-Path $_ $id
+      if (Test-Path -LiteralPath $entry) {
+        Get-ItemProperty -LiteralPath $entry | Select-Object InstallLocation, UninstallString, DisplayVersion
+      }
+    })
+    ConvertTo-Json -InputObject $matches -Compress
+  `);
+}
+
+async function setupEntries(installation) {
+  const registration = await setupRegistration();
+  assert.equal(registration.length, 1, 'Expected one disposable HKCU uninstall entry');
+  assert.equal(path.normalize(registration[0].InstallLocation).replace(/[\\/]+$/, ''), installation);
+  const uninstaller = await uninstallExecutable(installation);
+  assert(registration[0].UninstallString.toLowerCase().includes(uninstaller.toLowerCase()));
+  const shortcuts = await Promise.all(['Desktop', 'StartMenu'].map(async folder => {
+    const shortcut = path.join(installation, 'qa-shell', folder, '慢一点 安装测试.lnk');
+    const link = await queryWindows(`
+      [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+      $link = (New-Object -ComObject WScript.Shell).CreateShortcut($env:SLOWLY_SETUP_QA_SHORTCUT)
+      $link | Select-Object TargetPath, Arguments | ConvertTo-Json -Compress
+    `, { SLOWLY_SETUP_QA_SHORTCUT: shortcut });
+    assert.equal(link.TargetPath, path.join(installation, exeName));
+    assert.equal(link.Arguments, '', `Unexpected arguments on ${folder} shortcut`);
+    return [folder, sha(await readFile(shortcut))];
+  }));
+  return { registration: registration[0], shortcuts: Object.fromEntries(shortcuts), uninstaller: sha(await readFile(uninstaller)) };
+}
+
 async function verifyOfficial() {
   const first = official === 'first';
   const freshProfile = first || direct;
@@ -799,14 +886,30 @@ async function verifyOfficial() {
   const executable = path.join(installation, exeName);
   const profile = path.join(root, 'profile');
   let context;
+  let ownsOfficialSetup = false;
+  let installEntries;
   let verified = false;
   try {
     if (freshProfile) {
       const original = await officialAsset(root, oldVersion);
-      await Promise.all([mkdir(installation), mkdir(path.join(profile, 'data'), { recursive: true })]);
+      await mkdir(path.join(profile, 'data'), { recursive: true });
       await Promise.all(Object.entries(healthyFiles).map(([filename, content]) =>
         writeFile(path.join(profile, filename), JSON.stringify(content), { flag: 'wx' })));
-      await copyFile(original.executable, executable);
+      if (officialInstaller) {
+        const setup = await verifyQaPackage(officialInstaller);
+        assert([oldVersion, `${oldVersion}.0`].includes(setup.version), 'The test Setup must describe the old version');
+        assert.deepEqual(await setupRegistration(), [], 'Clear existing installer QA registration before starting another test');
+        await runQaInstaller(setup.executable, root, installation, path.join(root, 'qa-setup.log'));
+        ownsOfficialSetup = true;
+        assert.equal(sha(await readFile(executable)), original.sha256, 'Setup installed the exact signed old public executable');
+        installEntries = await setupEntries(installation);
+        report.method = 'Real Inno Setup in a disposable Windows namespace, real GitHub Releases, Windows RSA verification and WebView2';
+        report.setup = { oldVersion, sha256: sha(await readFile(setup.executable)), payloadSha256: original.sha256 };
+        pass('Old official release installed from a QA Setup with working desktop, Start menu and uninstall entries');
+      } else {
+        await mkdir(installation);
+        await copyFile(original.executable, executable);
+      }
     } else {
       assert.deepEqual(await fileHashes(profile), stored.profileFiles, 'Use the same synthetic profile from the first official launch');
       assert.equal(sha(await readFile(executable)), stored.release.sha256, 'Use the original GitHub download for the update');
@@ -815,6 +918,7 @@ async function verifyOfficial() {
     if (!first) await officialAsset(root, newVersion);
 
     context = await launchOfficial(root);
+    context.ownsOfficialSetup = ownsOfficialSetup;
     const floating = await float(context);
     if (context.child.launchError) throw context.child.launchError;
     const client = await workbench(context, floating);
@@ -847,6 +951,19 @@ async function verifyOfficial() {
       await writeFile(values.session, JSON.stringify(state, null, 2) + '\n', { flag: 'wx' });
       pass('Downloaded 2.4.0 starts and preserves the synthetic profile for online upgrade', { profileFiles: state.profileFiles });
     } else {
+      const syntheticDiary = '正式在线升级合成日记';
+      let diaryBefore;
+      if (ownsOfficialSetup) {
+        const entry = {
+          recordedAt: '2026-12-13T12:00', body: syntheticDiary,
+          bodyDelta: { ops: [{ insert: syntheticDiary, attributes: { bold: true } }, { insert: '\n' }] },
+        };
+        await client.evaluate(`updateApi('/api/mood/save', ${JSON.stringify(entry)})`);
+        diaryBefore = (await client.evaluate(`updateApi('/api/mood/list', {})`)).entries;
+        assert.equal(diaryBefore.length, 1);
+        assert.equal((await dataApi(client, 'info')).storage, 'SQLite');
+        assert.equal((await dataApi(client, 'check')).ok, true);
+      }
       const original = direct ? await desktopState(client) : null;
       if (direct) {
         assert.equal(original.version, oldVersion);
@@ -885,6 +1002,11 @@ async function verifyOfficial() {
           assert.equal(manifest[filename], hash, filename);
         }
       }
+      if (ownsOfficialSetup) {
+        const database = 'data/health.sqlite3';
+        assert.match(manifest[database], /^[a-f0-9]{64}$/);
+        assert.equal(sha(await readFile(path.join(backup, 'files', database))), manifest[database]);
+      }
       assert.equal(await readFile(path.join(installation, path.basename(backup), 'ready'), 'ascii'), newVersion);
       pass('Online installation uses the exact published EXE, preserves float position and backs up the previous profile', {
         before, after, installedSha256: report.builds[newVersion].sha256, floatPosition: position.position,
@@ -893,6 +1015,12 @@ async function verifyOfficial() {
 
       const reopenedFloat = await float(context, floating.id);
       const reopened = await workbench(context, reopenedFloat);
+      if (ownsOfficialSetup) {
+        assert.deepEqual(await setupEntries(installation), installEntries);
+        assert.equal((await dataApi(reopened, 'info')).storage, 'SQLite');
+        assert.equal((await dataApi(reopened, 'check')).ok, true);
+        pass('In-place GitHub update preserves both program shortcuts, the Windows uninstall entry and SQLite integrity');
+      }
       await reopened.click('#updateOpen');
       await until('restarted application reports installed version and update result', async () =>
         (await content(reopened, '#updateVersion')) === `当前桌面版 ${newVersion}` &&
@@ -926,18 +1054,24 @@ async function verifyOfficial() {
           await reopened.click('#updateClose');
           await reopened.click('#tab-mood');
           const diary = await reopened.evaluate(`localApi('/api/mood/list', {})`);
-          assert.deepEqual(diary.entries, []);
+          assert.deepEqual(diary.entries, diaryBefore ?? []);
+          if (diaryBefore) {
+            assert.equal(diary.entries[0].body, syntheticDiary);
+            assert.equal(diary.entries[0].bodyDelta.ops[0].attributes.bold, true);
+          }
           await screenshot(reopened, `正式版${newVersion}-心情日记.png`);
           await reopened.click('#updateOpen');
-          pass('Mood diary opens on the updated application with an empty synthetic journal');
+          pass(diaryBefore ? 'Updated application preserves the nonempty synthetic rich-text journal' :
+            'Mood diary opens on the updated application with an empty synthetic journal');
         }
       }
       await closeOfficial(context, reopenedFloat, reopened);
+      if (ownsOfficialSetup) context.sqliteBeforeUninstall = sha(await readFile(path.join(profile, 'data', 'health.sqlite3')));
       if (!direct) await unlink(values.session);
     }
     verified = true;
   } finally {
-    if (context) await cleanup(context, verified, first);
+    if (context || ownsOfficialSetup) await cleanup(context || { root, executable, profile, sockets: new Set(), ownsOfficialSetup }, verified, first);
     else if (!verified) report.failedFixture = path.basename(root);
   }
 }
@@ -957,7 +1091,8 @@ try {
 } finally {
   report.finished = new Date().toISOString();
   await mkdir(values.out, { recursive: true });
-  const filename = direct ? `github-desktop-update-${oldVersion}-to-${newVersion}.json` : official ? `p02-github-update-${official}.json` : {
+  const filename = direct ? `github-${officialInstaller ? 'setup' : 'desktop'}-update-${oldVersion}-to-${newVersion}.json` :
+    official ? `p02-github-update-${official}.json` : {
     P02: 'p02-windows-update-fixture.json', P03: 'p03-windows-migration.json', P04: 'p04-windows-update-fixture.json',
     P05: 'p05-windows-update-fixture.json',
   }[stageName];

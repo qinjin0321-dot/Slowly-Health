@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 import os
+from email.message import Message
 from http.client import IncompleteRead
 from pathlib import Path
 from socket import timeout as SocketTimeout
@@ -16,7 +17,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 
 import desktop_update as update
 from desktop import desktop_runtime
-from launcher import latest_desktop_release
+from launcher import State, desktop_release_feed_version, latest_desktop_release
 
 
 class Response(io.BytesIO):
@@ -51,6 +52,73 @@ class DesktopReleaseDiscoveryTests(unittest.TestCase):
         self.assertEqual((tag, version), ('desktop-v2.5.0', '2.5.0'))
         self.assertEqual([call.args[0].split('?')[-1] for call in request.call_args_list],
                          ['per_page=40&page=1', 'per_page=40&page=2'])
+
+    def test_public_feed_is_a_version_hint_from_the_exact_repository(self):
+        entries = ''.join(f'<entry><link rel="alternate" href="{url}"/></entry>' for url in (
+            f'{update.RELEASES}/tag/v20.0.0', f'{update.RELEASES}/tag/desktop-v2.7.0',
+            f'{update.RELEASES}/tag/desktop-v2.10.0', f'{update.RELEASES}/tag/desktop-v8.0.0-rc1',
+            'https://github.com/another/Slowly-Health/releases/tag/desktop-v9.1.0',
+        ))
+        feed = f'<feed xmlns="http://www.w3.org/2005/Atom">{entries}</feed>'.encode()
+        with patch('launcher.read_remote', return_value=feed) as request:
+            self.assertEqual(desktop_release_feed_version(), '2.10.0')
+        request.assert_called_once_with(update.RELEASES + '.atom', 256 * 1024)
+
+    def test_throttled_check_clears_candidate_and_waits_before_using_rest_again(self):
+        headers = Message()
+        headers['Retry-After'] = '90'
+        error = HTTPError('https://api.github.com', 403, 'rate limit exceeded', headers, None)
+        with TemporaryDirectory() as folder:
+            updater = update.DesktopUpdater(folder, executable=Path(folder) / update.EXE_NAME)
+            updater.candidate = ('2.9.0', object(), object())
+            state = State(local_root=folder, updates_enabled=False, desktop_updater=updater)
+            with patch('launcher.latest_desktop_release', side_effect=[error, None]) as rest, \
+                 patch('launcher.desktop_release_feed_version', return_value='2.10.0') as feed, \
+                 patch('desktop_update.time.monotonic', return_value=10) as clock:
+                result = state.check_desktop()
+                self.assertEqual(result['releaseUrl'], update.RELEASES)
+                self.assertIn('2.10.0', result['message'])
+                self.assertFalse(result['available'])
+                self.assertIsNone(result['latestVersion'])
+                self.assertIsNone(updater.candidate)
+                clock.return_value = 99
+                self.assertEqual(state.check_desktop(), result)
+                rest.assert_called_once_with()
+                feed.assert_called_once_with()
+                clock.return_value = 100
+                self.assertNotEqual(state.check_desktop(), result)
+                self.assertEqual(rest.call_count, 2)
+
+    def test_ordinary_forbidden_response_does_not_trigger_feed(self):
+        error = HTTPError('https://api.github.com', 403, 'Forbidden', Message(), None)
+        with TemporaryDirectory() as folder:
+            updater = update.DesktopUpdater(folder)
+            state = State(local_root=folder, updates_enabled=False, desktop_updater=updater)
+            with patch('launcher.latest_desktop_release', side_effect=error), \
+                 patch('launcher.desktop_release_feed_version') as feed:
+                with self.assertRaisesRegex(ValueError, '拒绝了本次请求'):
+                    state.check_desktop()
+            feed.assert_not_called()
+
+    def test_rate_limit_uses_reset_and_safely_handles_an_unavailable_feed(self):
+        headers = Message()
+        headers['X-RateLimit-Remaining'] = '0'
+        headers['X-RateLimit-Reset'] = '1700'
+        error = HTTPError('https://api.github.com', 403, 'rate limit exceeded', headers, None)
+        with patch('desktop_update.time.time', return_value=1200):
+            self.assertEqual(update.rate_limit_wait(error), 500)
+        with TemporaryDirectory() as folder:
+            updater = update.DesktopUpdater(folder)
+            state = State(local_root=folder, updates_enabled=False, desktop_updater=updater)
+            with patch('launcher.latest_desktop_release', side_effect=error), \
+                 patch('launcher.read_remote', return_value=b'<feed malformed'):
+                result = state.check_desktop()
+        self.assertIn('当前版本可以继续使用', result['message'])
+        self.assertFalse(result['available'])
+
+    def test_rate_limit_without_retry_headers_waits_one_minute(self):
+        error = HTTPError('https://api.github.com', 429, 'Too Many Requests', None, None)
+        self.assertEqual(update.rate_limit_wait(error), 60)
 
 
 @unittest.skipUnless(sys.platform == 'win32', 'Windows RSA verification')
@@ -141,6 +209,21 @@ try {
         self.release['assets'][0]['browser_download_url'] = 'https://example.invalid/SlowlyHealth.exe'
         self.assertFalse(self.updater.consider(self.release, self.tag, self.version)['available'])
 
+    def test_setup_release_attachment_is_not_downloaded_as_an_update(self):
+        setup = asset(self.version, 'SlowlyHealth-Setup.exe', b'installer fixture')
+        signature, package = self.release['assets'][1], self.release['assets'][0]
+        self.release['assets'] = [setup, signature, package]
+        self.assertTrue(self.updater.consider(self.release, self.tag, self.version)['available'])
+
+        download = Mock(side_effect=self.open)
+        self.updater.prepare(self.version, download)
+        self.assertEqual([call.args[0] for call in download.call_args_list],
+                         [signature['browser_download_url'], package['browser_download_url']])
+        self.assertEqual((self.updater.staged / update.STAGED).read_bytes(), self.payload)
+
+        self.release['assets'] = [setup, signature]
+        self.assertFalse(self.updater.consider(self.release, self.tag, self.version)['available'])
+
     def test_valid_hash_without_valid_signature_is_rejected_before_exe_download(self):
         bad_signature = bytes([self.signature[0] ^ 1]) + self.signature[1:]
         self.release['assets'][1] = asset(self.version, update.SIGNATURE_NAME, bad_signature)
@@ -184,7 +267,7 @@ try {
             self.assertIsNone(self.updater.candidate)
             for error, message in ((URLError('fixture offline'), '离线使用'),
                                    (URLError(SocketTimeout('timed out')), '超时'),
-                                   (HTTPError('fixture URL', 429, '', None, None), '限制')):
+                                   (HTTPError('fixture URL', 403, '', None, None), '拒绝')):
                 with self.subTest(error=type(error).__name__):
                     with patch('launcher.read_remote', side_effect=error):
                         with self.assertRaisesRegex(ValueError, message):

@@ -6,7 +6,7 @@ import re
 import sys
 
 
-SOURCE_VERSION = '2.7.0'
+SOURCE_VERSION = '2.7.1'
 VERSION_PATTERN = re.compile(r'(?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5})){2}\Z')
 HEX = re.compile(r'(?:[0-9a-f]{2})+\Z')
 ROOT = Path(__file__).resolve().parent

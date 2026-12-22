@@ -4,6 +4,7 @@ import ctypes
 from ctypes import wintypes
 import hashlib
 import os
+from pathlib import Path
 import threading
 
 
@@ -18,6 +19,7 @@ SWP_NOMOVE = 0x0002
 SWP_FRAMECHANGED = 0x0020
 SW_SHOWNOACTIVATE = 4
 SW_HIDE = 0
+APPLICATION_ICON = Path(__file__).resolve().parent / 'installer' / 'SlowlyHealth.ico'
 
 
 def fit_position(position, size, areas, margin=16):
@@ -104,7 +106,6 @@ class InstanceWake:
 class WindowsShell:
     def __init__(self, form):
         from System import Action
-        from System.Drawing import SystemIcons
         from System.Windows.Forms import ContextMenuStrip, FormStartPosition, MouseButtons, NotifyIcon, Screen, ToolStripMenuItem
 
         self.form = form
@@ -114,7 +115,7 @@ class WindowsShell:
         self._menu_type = ContextMenuStrip
         self._menu_item = ToolStripMenuItem
         self._manual_position = FormStartPosition.Manual
-        self._icon = SystemIcons.Application
+        self._icon = None
         self._left_button = MouseButtons.Left
         self._tray = None
         self._menu = None
@@ -223,6 +224,11 @@ class WindowsShell:
             raise ctypes.WinError(ctypes.get_last_error())
 
     def start_tray(self, entries, restore):
+        from System.Drawing import Icon, SystemIcons
+        from System.Windows.Forms import SystemInformation
+
+        if APPLICATION_ICON.is_file():
+            self._icon = Icon(str(APPLICATION_ICON), SystemInformation.SmallIconSize)
         menu = self._menu_type()
         for label, callback in entries:
             item = self._menu_item(label)
@@ -230,7 +236,7 @@ class WindowsShell:
             menu.Items.Add(item)
         tray = self._notify_icon()
         tray.Text = '慢一点'
-        tray.Icon = self._icon
+        tray.Icon = self._icon if self._icon is not None else SystemIcons.Application
         tray.ContextMenuStrip = menu
         tray.MouseClick += lambda _, event: restore() if event.Button == self._left_button else None
         tray.Visible = True
@@ -278,3 +284,6 @@ class WindowsShell:
             self._tray.Dispose()
             self._menu.Dispose()
             self._tray = None
+        if self._icon is not None:
+            self._icon.Dispose()
+            self._icon = None

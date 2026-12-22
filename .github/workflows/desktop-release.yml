@@ -29,6 +29,8 @@ jobs:
     timeout-minutes: 25
     outputs:
       version: ${{ steps.build.outputs.version }}
+      portable_sha256: ${{ steps.setup.outputs.portable_sha256 }}
+      setup_sha256: ${{ steps.setup.outputs.setup_sha256 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -55,10 +57,37 @@ jobs:
               throw 'Desktop build did not produce the expected EXE.'
           }
           "version=$version" >> $env:GITHUB_OUTPUT
+      - name: Build the Windows Setup from the portable EXE
+        id: setup
+        shell: pwsh
+        env:
+          BUILT_VERSION: ${{ steps.build.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $compiler = & ./installer/Get-InnoSetupCompiler.ps1 -WorkDirectory (Join-Path $env:RUNNER_TEMP 'slowly-inno')
+          $dist = (Resolve-Path -LiteralPath 'dist/desktop-ci').ProviderPath
+          $exe = Join-Path $dist 'SlowlyHealth.exe'
+          $portableDigest = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          & ./build-installer.ps1 -Executable $exe -Version $env:BUILT_VERSION -OutputDirectory $dist `
+            -Compiler $compiler -ExpectedSha256 $portableDigest
+          $setup = Get-Item -LiteralPath (Join-Path $dist 'SlowlyHealth-Setup.exe')
+          $setupVersion = $setup.VersionInfo
+          $setupNumericVersion = "$($setupVersion.FileMajorPart).$($setupVersion.FileMinorPart).$($setupVersion.FileBuildPart)"
+          if ($setup.Length -le 0 -or $setup.Length -gt 256MB -or $setupNumericVersion -cne $env:BUILT_VERSION -or
+              ([string]$setupVersion.ProductName).TrimEnd() -cne '慢一点') {
+              throw 'Setup EXE failed product, size or version validation.'
+          }
+          if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant() -cne $portableDigest) {
+              throw 'The portable application changed while building Setup.'
+          }
+          "portable_sha256=$portableDigest" >> $env:GITHUB_OUTPUT
+          "setup_sha256=$((Get-FileHash -LiteralPath $setup.FullName -Algorithm SHA256).Hash.ToLowerInvariant())" >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-build-${{ github.sha }}
-          path: dist/desktop-ci/SlowlyHealth.exe
+          path: |
+            dist/desktop-ci/SlowlyHealth.exe
+            dist/desktop-ci/SlowlyHealth-Setup.exe
           if-no-files-found: error
 
   publish:
@@ -115,9 +144,24 @@ jobs:
         with:
           name: desktop-build-${{ github.sha }}
           path: ${{ runner.temp }}/slowly-desktop-release
+      - name: Verify both downloaded build outputs
+        shell: pwsh
+        env:
+          PORTABLE_SHA256: ${{ needs.build.outputs.portable_sha256 }}
+          SETUP_SHA256: ${{ needs.build.outputs.setup_sha256 }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'slowly-desktop-release'
+          $expected = @{ 'SlowlyHealth.exe' = $env:PORTABLE_SHA256; 'SlowlyHealth-Setup.exe' = $env:SETUP_SHA256 }
+          foreach ($name in $expected.Keys) {
+              $digest = (Get-FileHash -LiteralPath (Join-Path $dir $name) -Algorithm SHA256).Hash.ToLowerInvariant()
+              if ($expected[$name] -cnotmatch '^[a-f0-9]{64}$' -or $digest -cne $expected[$name]) {
+                  throw "Build artifact verification failed for $name."
+              }
+          }
       - name: Install artifact verification tooling
         run: python -m pip install --disable-pip-version-check -r desktop-requirements.txt
-      - name: Sign the exact approved artifact
+      - name: Sign the portable EXE for the in-app updater
         shell: pwsh
         env:
           DESKTOP_SIGNING_KEY_PEM: ${{ secrets.DESKTOP_SIGNING_KEY_PEM }}
@@ -138,7 +182,10 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $exe = Join-Path $env:RUNNER_TEMP 'slowly-desktop-release/SlowlyHealth.exe'
-          gh release create $env:DESKTOP_TAG $exe "$exe.sig" --repo $env:GITHUB_REPOSITORY `
+          $setup = Join-Path $env:RUNNER_TEMP 'slowly-desktop-release/SlowlyHealth-Setup.exe'
+          # The detached signature belongs to the portable app. Setup is checked by asset SHA-256.
+          $files = @($exe, "$exe.sig", $setup)
+          gh release create $env:DESKTOP_TAG @files --repo $env:GITHUB_REPOSITORY `
             --draft --verify-tag --target $env:GITHUB_SHA --latest=false `
             --title "慢一点 Windows 桌面版 $env:BUILT_VERSION" --notes-file $env:DESKTOP_NOTES_FILE
           if ($LASTEXITCODE -ne 0) { throw 'Could not create the desktop release draft.' }
@@ -152,8 +199,8 @@ jobs:
           $assetsJson = gh api "$releaseEndpoint/assets?per_page=100"
           if ($LASTEXITCODE -ne 0) { throw 'Could not read the uploaded desktop assets.' }
           $assets = @($assetsJson | ConvertFrom-Json)
-          if ($assets.Count -ne 2) { throw 'The draft must contain exactly two desktop assets.' }
-          foreach ($file in @($exe, "$exe.sig")) {
+          if ($assets.Count -ne $files.Count) { throw 'The draft must contain exactly three desktop assets.' }
+          foreach ($file in $files) {
               $local = Get-Item -LiteralPath $file
               $asset = @($assets | Where-Object { $_.name -ceq $local.Name })
               $digest = (Get-FileHash -LiteralPath $local.FullName -Algorithm SHA256).Hash.ToLowerInvariant()

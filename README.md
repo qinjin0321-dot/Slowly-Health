@@ -2,7 +2,7 @@
 
 ## Windows 桌面版
 
-从 GitHub Releases 下载 Windows 桌面版 `SlowlyHealth.exe`。已有桌面版可在「软件更新」里检查新版。程序依赖 Windows 上的 Microsoft Edge WebView2 Runtime。[桌面版下载](https://github.com/qinjin0321-dot/Slowly-Health/releases)
+首次安装请在 GitHub Releases 的桌面版中下载 `SlowlyHealth-Setup.exe`。已有桌面版可打开「软件更新」，检查并确认安装新版。程序依赖 Windows 上的 Microsoft Edge WebView2 Runtime。[Windows 桌面版发布列表](https://github.com/qinjin0321-dot/Slowly-Health/releases?q=desktop-v&expanded=true)
 
 启动默认显示折叠浮窗。展开可控制计时、记录心情、查看和快速添加今日待办，或者打开工作台。浮窗待办与工作台同步。关闭工作台和隐藏浮窗都保留计时服务，右下角托盘可恢复浮窗和退出应用。重复启动当前版本会唤醒原浮窗。运行中的旧版可能需要按提示从自己的托盘退出。
 
@@ -28,7 +28,7 @@ pwsh -NoProfile -File .\Preview-P05.ps1 -Python $desktopPython
 
 ```powershell
 & $desktopPython -m unittest discover -s tests -v
-.\build-desktop.ps1 -Python $desktopPython -Version '2.7.0' -DistPath 'dist\desktop' -WorkPath 'build\desktop'
+.\build-desktop.ps1 -Python $desktopPython -Version '2.7.1' -DistPath 'dist\desktop' -WorkPath 'build\desktop'
 ```
 
 `desktop.py` 管理单实例和本机服务生命周期。`desktop_windows.py` 和 `windows_shell.py` 管理桌面窗口与托盘。`timer_service.py` 持有共享计时状态，`launcher.py` 读写记录，`desktop_update.py` 管理桌面更新。
