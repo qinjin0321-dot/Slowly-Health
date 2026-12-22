@@ -42,6 +42,9 @@ PENDING = 'desktop-update-pending.json'
 RESULT = 'desktop-update-result.json'
 MANIFEST = 'files.json'
 PROFILE_FILES = ('config.local.json', 'desktop-update.json', 'desktop-window.json', 'data/health.json')
+DATABASE_FILE = 'data/health.sqlite3'
+DATABASE_SIDECARS = tuple(DATABASE_FILE + suffix for suffix in ('-wal', '-shm', '-journal'))
+ADDITIONAL_PROFILE_FILES = ('data-backup.json', DATABASE_FILE, *DATABASE_SIDECARS)
 NETWORK_ERRORS = (OSError, HTTPException)
 
 
@@ -380,9 +383,11 @@ def archive_path(profile, stage):
 
 def snapshot_profile(profile, stage):
     """Back up the active data and its configuration while the profile lock is held."""
+    from data_store import copy_database
+
     archive = archive_path(profile, stage)
     archive.parent.mkdir(parents=True, exist_ok=True)
-    files = set(PROFILE_FILES)
+    files = set(PROFILE_FILES + ADDITIONAL_PROFILE_FILES)
     data = protected_path(profile, 'data')
 
     def inaccessible(error):
@@ -402,13 +407,18 @@ def snapshot_profile(profile, stage):
         entries = {}
         for relative in sorted(files):
             source = protected_path(profile, relative)
-            if not source.exists():
+            if not source.exists() or relative in DATABASE_SIDECARS:
+                # SQLite's backup API incorporates committed journal pages.
+                # A rollback quarantines any journals left by the new program.
                 entries[relative] = None
             elif not source.is_file():
                 raise ValueError('无法备份个人数据，更新已取消。')
             else:
                 copy = temporary / 'files' / relative
-                atomic_copy(source, copy)
+                if relative == DATABASE_FILE:
+                    copy_database(source, copy)
+                else:
+                    atomic_copy(source, copy)
                 entries[relative] = fingerprint(copy)
         write_json(temporary / MANIFEST, entries)
         temporary.replace(archive)
@@ -421,9 +431,11 @@ def restore_profile(profile, archive):
         raise ValueError('个人数据备份清单不完整')
     copies = {}
     for relative, digest in entries.items():
-        if relative not in PROFILE_FILES and not relative.startswith('data/'):
+        if relative not in PROFILE_FILES + ADDITIONAL_PROFILE_FILES and not relative.startswith('data/'):
             raise ValueError('个人数据备份清单路径无效')
         target = protected_path(profile, relative)
+        if target.exists() and not target.is_file():
+            raise ValueError('回退发现异常数据路径，请保留更新备份。')
         if digest is None:
             copies[relative] = (None, target)
             continue
@@ -431,7 +443,11 @@ def restore_profile(profile, archive):
         if not isinstance(digest, str) or not SHA256.fullmatch(digest) or fingerprint(source) != digest:
             raise ValueError('个人数据备份校验失败')
         copies[relative] = (source, target)
-    for relative, (source, target) in copies.items():
+    # Clear journals from the failed candidate before restoring the backup
+    # database. All paths and digests above are checked before applying changes.
+    order = sorted(copies, key=lambda relative: relative not in DATABASE_SIDECARS)
+    for relative in order:
+        source, target = copies[relative]
         if source is not None:
             atomic_copy(source, target)
         elif target.exists():

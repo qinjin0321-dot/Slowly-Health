@@ -1,4 +1,4 @@
-"""PyInstaller hook for disposable P02 QA EXEs only."""
+"""PyInstaller hook for disposable Windows update QA executables only."""
 
 import json
 import os
@@ -61,7 +61,7 @@ class _NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def _mock_target(url):
+def _mock_target(url, version):
     request = urlsplit(url)
     if request.scheme == 'https' and not request.fragment:
         if request.netloc == 'api.github.com':
@@ -71,7 +71,7 @@ def _mock_target(url):
             if request.path == base + '/latest' and not request.query:
                 return '/latest'
         if request.netloc == 'github.com' and not request.query:
-            prefix = '/qinjin0321-dot/Slowly-Health/releases/download/desktop-v2.4.1/'
+            prefix = f'/qinjin0321-dot/Slowly-Health/releases/download/desktop-v{version}/'
             for asset in ('SlowlyHealth.exe', 'SlowlyHealth.exe.sig'):
                 if request.path == prefix + asset:
                     return '/assets/' + asset
@@ -83,11 +83,28 @@ def _activate():
     import launcher
     from desktop_build import DESKTOP_VERSION
 
+    stage_name = config.get('stage')
+    new_version, failures = {
+        'P02': ('2.4.1', ('rollback',)),
+        'P03': ('2.5.0', ('rollback-before-migration', 'rollback-after-migration')),
+        'P04': ('2.6.0', ('rollback-after-profile-write',)),
+    }[stage_name]
+    scenario = config.get('scenario')
     ready_arg = _argument('--desktop-update-ready')
-    if config.get('scenario') == 'rollback' and DESKTOP_VERSION == '2.4.1' and ready_arg is not None:
+    if scenario in failures and DESKTOP_VERSION == new_version and ready_arg is not None:
         ready = Path(ready_arg).resolve()
         if ready.name != 'ready' or ready.parent.parent != installation or not ready.parent.name.startswith('.SlowlyHealth-update-'):
             raise ValueError('QA readiness signal must target the isolated stage')
+        if scenario in ('rollback-after-migration', 'rollback-after-profile-write'):
+            from data_store import DatabaseStore
+            store = DatabaseStore(profile)
+            before = store.load()
+            store.check_integrity()
+            if scenario == 'rollback-after-profile-write':
+                data = before['data']
+                synthetic_day = {**data['days']['2026-12-13'], 'note': 'synthetic failed startup write'}
+                changed = {**data, 'days': {**data['days'], '2026-12-18': synthetic_day}}
+                store.save({**before, 'revision': before['revision'] + 1, 'data': changed}, expected_record=before)
         health = profile / 'data' / 'health.json'
         if health.resolve(strict=True) != health:
             raise ValueError('QA health fixture must be inside the isolated profile')
@@ -100,7 +117,7 @@ def _activate():
     loopback = build_opener(ProxyHandler({}), _NoRedirect())
 
     def open_remote(url, accept):
-        target = _mock_target(url)
+        target = _mock_target(url, new_version)
         request = Request(f'http://127.0.0.1:{port}{target}', headers={
             'Accept': accept,
             'X-Slowly-QA-Fixture': token,

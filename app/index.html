@@ -156,11 +156,138 @@ body{font-size:14px;line-height:1.5}main{max-width:1280px;height:100vh;height:10
   .score-option {font-size:11px}
 }
 </style>
+<style id="privacy-layout">
+#page-privacy .card {padding:12px 14px}
+#page-privacy :is(button, input[type=number]) {padding:4px 8px}
+.privacy-heading {align-items:flex-start;gap:4px 12px}
+.privacy-heading h2 {margin:0}
+.privacy-heading p {margin:0}
+.privacy-metrics {display:grid;grid-template-columns:repeat(auto-fit,minmax(86px,1fr));gap:6px;margin:9px 0}
+.privacy-metrics > div {background:#f5f8f5;border:1px solid var(--line);border-radius:8px;padding:6px 8px}
+.privacy-metrics dt {font-size:12px;color:var(--muted)}
+.privacy-metrics dd {margin:0;color:var(--green);font-weight:650;font-variant-numeric:tabular-nums}
+.privacy-grid {display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:8px;margin-top:8px}
+.privacy-grid .card {min-width:0}
+.privacy-form {gap:5px 8px;margin-bottom:7px}
+.privacy-form label {display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+.privacy-form input[type=number] {width:52px;padding:2px 4px !important}
+.privacy-form input[type=checkbox] {margin:0}
+.privacy-actions {gap:5px}
+.privacy-backups {list-style:none;padding:0;margin:0;max-height:240px;overflow:auto}
+.privacy-backups li {display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 0;border-bottom:1px solid var(--line)}
+.privacy-backups li:last-child {border:0}
+.privacy-backups li button {flex:none}
+.privacy-backups time {font-variant-numeric:tabular-nums}
+#privacyStatus,#privacyRestoreStatus {min-height:0}
+#privacyStatus:empty,#privacyRestoreStatus:empty {display:none}
+#privacyRestoreDialog {border:1px solid var(--line);border-radius:12px;padding:14px;width:min(495px,calc(100vw - 24px));color:var(--ink);background:var(--white)}
+#privacyRestoreDialog::backdrop {background:#233a3260}
+#habitGroupsDialog {width:min(440px,calc(100vw - 28px));max-height:calc(100vh - 32px);overflow:auto;padding:16px;border:1px solid var(--line);border-radius:12px;background:var(--white);color:var(--ink)}
+#habitGroupsDialog::backdrop {background:#233a3260}
+#habitGroupList {list-style:none;padding:0;margin:8px 0 12px;max-height:30vh;overflow:auto}
+#habitGroupList li {display:flex;justify-content:space-between;align-items:center;gap:10px;padding:5px 0;border-bottom:1px solid var(--line)}
+#habitGroupList li span {overflow-wrap:anywhere;min-width:0}
+#habitGroupList li button {flex:none}
+@media(max-width:760px){.privacy-grid {grid-template-columns:minmax(0,1fr)}}
+</style>
+<style id="mood-layout">
+#page-mood {--mood-accent:#486550;--mood-soft:#f1f5ef;color:#283930}
+.mood-header {display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:9px}
+.mood-header h2 {margin:0;font-size:19px}
+.mood-views {display:flex;gap:4px;padding:3px;background:#e9efe8;border-radius:9px}
+.mood-views button,.mood-small {padding:4px 9px;line-height:1.45}
+.mood-views button {border-color:transparent;background:transparent}
+.mood-views button[aria-pressed=true] {background:#fff;border-color:#dbe5da;color:#34573e;font-weight:650}
+.mood-columns {display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);align-items:start;gap:10px}
+.mood-columns > *,#moodTrend > * {min-width:0}
+#page-mood .card {padding:12px 14px}
+#page-mood .card h3 {font-size:16px;margin:0 0 7px}
+#page-mood :is(button,input,textarea,select):focus-visible {outline:2px solid var(--green);outline-offset:2px}
+#page-mood .mood-subtle {font-size:12px;color:#52675a;margin:0}
+.mood-form {display:grid;gap:8px}
+.mood-form legend,.mood-field > span {font-size:12px;font-weight:600;color:#465d50}
+.mood-form :is(input,select,textarea) {padding:5px 8px}
+.mood-field {display:grid;gap:2px;min-width:0}
+.mood-fields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+.mood-emotions {min-width:0;margin:0;padding:0;border:0}
+.mood-emotions legend {margin-bottom:4px}
+.mood-options {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px}
+.mood-options button {min-width:0;padding:5px 1px;background:#fff;line-height:1.35;font-size:12px}
+.mood-option-icon {display:block;font-family:'Segoe UI Emoji',sans-serif;font-size:20px;line-height:1.35}
+.mood-options button[aria-pressed=true] {border-color:#59755f;background:#e7f0e7;color:#284a34;font-weight:650}
+.mood-tag-options {display:flex;gap:5px;flex-wrap:wrap;align-items:center;max-height:116px;overflow:auto;padding:2px}
+.mood-tag-options button {font-size:12px;padding:2px 8px;border-radius:16px;overflow-wrap:anywhere}
+.mood-tag-options button[aria-pressed=true] {background:#eaf2eb;border-color:#8a9e89;color:#34553d;font-weight:650}
+.mood-tools {margin-top:8px;border-top:1px solid var(--line);padding-top:6px;font-size:12px}
+.mood-tools > div {margin-top:6px}
+.mood-tools :is(select,input) {max-width:100%;padding:3px 6px}
+.mood-tools input {width:135px}
+.mood-card-head {display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:7px}
+#page-mood .mood-card-head h3 {margin:0}
+#moodTitle,#moodBody {width:100%}
+#moodBody {min-height:64px;max-height:42vh;line-height:1.55}
+#moodBody[data-expanded=true] {min-height:110px}
+.mood-body-field {display:grid;gap:3px;min-width:0}
+.mood-body-field > span {font-size:12px;font-weight:600;color:#465d50}
+#moodRichWrap {min-width:0;border:1px solid var(--line);border-radius:8px;background:#fff}
+#moodRichWrap:focus-within {border-color:var(--green)}
+#moodRichWrap .ql-container {border:0;font:inherit;line-height:inherit}
+#moodRichWrap .ql-editor {min-height:70px;max-height:43vh;padding:8px 10px;color:var(--ink);line-height:1.55}
+#moodRichWrap[data-expanded=true] .ql-editor {min-height:120px}
+#moodRichWrap .ql-editor.ql-blank::before {left:10px;right:10px;color:#637469;font-style:normal}
+#moodToolbar.ql-toolbar {display:flex;flex-wrap:wrap;align-items:center;gap:3px;border:0;border-bottom:1px solid var(--line);padding:4px 6px;border-radius:7px 7px 0 0;background:#f5f8f4}
+#moodToolbar[hidden] {display:none}
+#moodToolbar .ql-formats {margin-right:3px;display:inline-flex;align-items:center}
+#moodToolbar button[data-mood-edit] {width:auto;min-width:28px;padding:1px 4px;font:inherit;font-size:12px;line-height:1.2;color:#34573e}
+#moodToolbar .ql-picker-label:focus-visible,#moodToolbar button:focus-visible {outline:2px solid var(--green);outline-offset:0}
+#moodDetailRich .ql-container {border:0;font:inherit}
+#moodDetailRich .ql-editor {padding:9px 0;line-height:1.7;word-break:break-word}
+#moodFormStatus,#moodPageStatus {min-height:0;margin:0}
+#moodFormStatus:empty,#moodPageStatus:empty {display:none}
+.mood-list {list-style:none;padding:0;margin:0;display:grid;gap:5px}
+.mood-list button {display:flex;align-items:center;gap:8px;text-align:left;width:100%;padding:6px 7px;min-height:40px}
+.mood-list button:hover {background:#f3f7f2}
+.mood-list-icon {flex:none;font:17px 'Segoe UI Emoji',sans-serif}
+.mood-list-title {flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.mood-list time {font-size:12px;color:#52675a;white-space:nowrap;font-variant-numeric:tabular-nums}
+.mood-calendar {display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px;text-align:center;margin:5px 0 8px}
+.mood-calendar > span {font-size:11px;color:#586e60}
+.mood-calendar button {display:grid;place-content:center;gap:1px;min-width:0;min-height:30px;padding:2px;line-height:1.12;font-size:12px;border-radius:6px}
+.mood-calendar button[data-recorded=true] {background:#eaf3e9;border-color:#c1d5c1;color:#34573d}
+.mood-calendar button[data-mood=low] {background:#f0edf4;border-color:#d9cfdf;color:#59476b}
+.mood-calendar button[data-mood=high] {background:#f6efd9;border-color:#e3d6ab;color:#634e1f}
+.mood-calendar button[aria-pressed=true] {border:2px solid var(--mood-accent);font-weight:700}
+.mood-calendar button > small {font-size:10px;color:inherit}
+.mood-calendar .mood-calendar-empty {line-height:1}
+.mood-filters {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin-bottom:7px}
+.mood-filters input,.mood-filters select {padding:5px 6px;width:100%;min-width:0}
+.mood-filters .mood-wide {grid-column:1/-1}
+.mood-trend-chart {min-height:0;width:min(100%,880px);margin:4px 0}
+.mood-trend-chart svg {width:100%;display:block;max-height:290px}
+.mood-trend-aside {display:grid;gap:8px}
+.mood-trend-summary {display:grid;grid-template-columns:repeat(3,minmax(75px,1fr));gap:5px;margin:7px 0}
+.mood-trend-summary > div {background:var(--mood-soft);border-radius:7px;padding:6px}
+.mood-trend-summary dt {font-size:11px;color:#536858}
+.mood-trend-summary dd {margin:0;font-size:16px;font-weight:650}
+.mood-stat-lines {display:grid;gap:3px;margin:5px 0 0;list-style:none;padding:0}
+.mood-stat-lines li {display:flex;align-items:center;justify-content:space-between;gap:6px;overflow-wrap:anywhere;font-size:12px}
+.mood-stat-lines meter {width:90px;max-width:32%;accent-color:#668169}
+#moodTrendDaily {display:flex;gap:3px 12px;flex-wrap:wrap;padding-left:16px;font-size:12px}
+#moodTrendDates {margin-top:5px}
+#moodDetail {width:min(570px,calc(100vw - 26px));max-height:85vh;overflow:auto;padding:16px;border:1px solid var(--line);border-radius:12px;background:#fff;color:var(--ink)}
+#moodDetail::backdrop {background:#20332962}
+#moodDetailBody {white-space:pre-wrap;overflow-wrap:anywhere;padding:9px 0;line-height:1.7}
+#moodDetailTitle {overflow-wrap:anywhere}
+#moodPrivacy .row {margin-top:9px}
+@media(max-width:750px) {.mood-columns {grid-template-columns:minmax(0,1fr)} .mood-calendar button {min-height:27px}}
+</style>
+<link rel="stylesheet" href="vendor/quill.snow.css">
+<script src="vendor/quill.js"></script>
 </head><body><main><header><div><h1>慢一点</h1><p class="muted" id="appVersion">个人健康习惯 · V2.3.1</p></div><div class="date-tools"><button id="updateOpen">软件更新</button><span class="status" id="globalSave" aria-live="polite"></span><button class="primary" id="openFloat" title="在其他办公软件上方显示计时">↗ 悬浮计时</button><button aria-label="前一天" id="prev">‹</button><input aria-label="记录日期" id="day" type="date"/><button aria-label="后一天" id="next">›</button><button id="today">今天</button></div></header>
 
 
 
-<nav aria-label="功能页签" class="top-tabs" role="tablist"><button aria-controls="page-today" aria-selected="true" data-page="today" id="tab-today" role="tab">今日打卡</button><button aria-controls="page-diary" aria-selected="false" data-page="diary" id="tab-diary" role="tab">身体记录</button><button aria-controls="page-week" aria-selected="false" data-page="week" id="tab-week" role="tab">习惯周历</button><button aria-controls="page-trend" aria-selected="false" data-page="trend" id="tab-trend" role="tab">趋势分析</button><button aria-controls="page-data" aria-selected="false" data-page="data" id="tab-data" role="tab">历史与备份</button><button aria-label="返回工间计时" class="timer-shortcut" id="timerShortcut" title="返回工间计时">工间计时 · 30:00</button></nav><div class="brief" id="brief">健康提醒：眼干伴口干、反复不自主闭眼或睁眼困难，请尽快就医。<button id="openCare">查看就医安排 ›</button></div><div aria-labelledby="tab-today" class="page" id="page-today" role="tabpanel"><section class="card habit-card"><div class="row between"><h2>我的习惯</h2><div class="row"><span class="tag" id="habitcount">0 / 7</span><button class="primary" id="addHabit">＋ 新建</button></div></div><div class="bar"><div id="habitbar"></div></div><div class="row" style="margin:8px 0"><select aria-label="分组筛选" id="groupFilter"><option value="">全部分组</option></select><label><input id="showArchived" type="checkbox"/> 显示归档</label></div><div id="tasks"></div><small>热敷是可选辅助项，不舒服就跳过。完成度只用于自我记录，不代表疾病改善程度。</small></section><section class="card timer-card"><div class="row between"><h2>工间休息</h2><button id="openFloat2" style="padding:4px 9px;font-size:12px">↗ 打开浮窗</button><span class="tag" id="phase">工作阶段</span></div><div class="timer"><div class="clock" id="clock" role="timer">30:00</div><p class="muted" id="hint">专注工作，记得自然眨眼</p><div class="row" style="margin-top:14px"><button class="primary" id="start">开始计时</button><button id="reset">重置</button><button id="switch">直接休息</button></div><p class="status" id="timerStatus" role="status"></p><p id="floatStatus" class="muted" style="font-size:12px" role="status"></p></div><div class="row between"><label>工作 <input id="work" type="number" min="1" max="180" step="1" value="30" style="width:58px" aria-label="工作分钟"> 分钟</label><label>休息 <input id="rest" type="number" min="1" max="60" step="1" value="5" style="width:58px" aria-label="休息分钟"> 分钟</label><label><input id="sound" type="checkbox"/> 提示音</label></div><div class="bar"><div id="timerbar"></div></div><div class="row between"><div><small>所选日期已休息</small><div><span class="stat" id="breaks">0</span> 次</div></div><div class="row"><button aria-label="撤销一次休息" id="minus">−1</button><button id="plus">手动记一次</button></div></div><details class="guide"><summary>休息时怎么做？</summary><div class="steps"><div class="step"><b>01 · 自然眨眼</b>轻轻完整眨几次，不挤眼</div><div class="step"><b>02 · 看远处</b>离开屏幕，视线自然移动</div><div class="step"><b>03 · 放松眉心</b>缓慢呼气，不强行闭眼</div><div class="step"><b>04 · 起身走动</b>喝水、活动肩颈</div></div></details><small id="timerHelp">完成休息倒计时自动记入当天。工作结束后，确认开始休息；休息结束后手动开始工作。主网页需保持打开，电脑休眠或浏览器限制可能延迟提醒。</small></section></div><div aria-labelledby="tab-diary" class="page" hidden id="page-diary" role="tabpanel">
+<nav aria-label="功能页签" class="top-tabs" role="tablist"><button aria-controls="page-today" aria-selected="true" data-page="today" id="tab-today" role="tab">今日打卡</button><button aria-controls="page-diary" aria-selected="false" data-page="diary" id="tab-diary" role="tab">身体记录</button><button aria-controls="page-mood" aria-selected="false" data-page="mood" id="tab-mood" role="tab" hidden>心情日记</button><button aria-controls="page-week" aria-selected="false" data-page="week" id="tab-week" role="tab">习惯周历</button><button aria-controls="page-trend" aria-selected="false" data-page="trend" id="tab-trend" role="tab">趋势分析</button><button aria-controls="page-data" aria-selected="false" data-page="data" id="tab-data" role="tab">历史与备份</button><button aria-controls="page-privacy" aria-selected="false" data-page="privacy" id="tab-privacy" role="tab" hidden>数据与隐私</button><button aria-label="返回工间计时" class="timer-shortcut" id="timerShortcut" title="返回工间计时">工间计时 · 30:00</button></nav><div class="brief" id="brief">健康提醒：眼干伴口干、反复不自主闭眼或睁眼困难，请尽快就医。<button id="openCare">查看就医安排 ›</button></div><div aria-labelledby="tab-today" class="page" id="page-today" role="tabpanel"><section class="card habit-card"><div class="row between"><h2>我的习惯</h2><div class="row"><span class="tag" id="habitcount">0 / 7</span><button class="primary" id="addHabit">＋ 新建</button></div></div><div class="bar"><div id="habitbar"></div></div><div class="row" style="margin:8px 0"><select aria-label="分组筛选" id="groupFilter"><option value="">全部分组</option></select><label><input id="showArchived" type="checkbox"/> 显示归档</label><button id="manageGroups" type="button">管理分组</button></div><div id="tasks"></div><small>热敷是可选辅助项，不舒服就跳过。完成度只用于自我记录，不代表疾病改善程度。</small></section><section class="card timer-card"><div class="row between"><h2>工间休息</h2><button id="openFloat2" style="padding:4px 9px;font-size:12px">↗ 打开浮窗</button><span class="tag" id="phase">工作阶段</span></div><div class="timer"><div class="clock" id="clock" role="timer">30:00</div><p class="muted" id="hint">专注工作，记得自然眨眼</p><div class="row" style="margin-top:14px"><button class="primary" id="start">开始计时</button><button id="reset">重置</button><button id="switch">直接休息</button></div><p class="status" id="timerStatus" role="status"></p><p id="floatStatus" class="muted" style="font-size:12px" role="status"></p></div><div class="row between"><label>工作 <input id="work" type="number" min="1" max="180" step="1" value="30" style="width:58px" aria-label="工作分钟"> 分钟</label><label>休息 <input id="rest" type="number" min="1" max="60" step="1" value="5" style="width:58px" aria-label="休息分钟"> 分钟</label><label><input id="sound" type="checkbox"/> 提示音</label></div><div class="bar"><div id="timerbar"></div></div><div class="row between"><div><small>所选日期已休息</small><div><span class="stat" id="breaks">0</span> 次</div></div><div class="row"><button aria-label="撤销一次休息" id="minus">−1</button><button id="plus">手动记一次</button></div></div><details class="guide"><summary>休息时怎么做？</summary><div class="steps"><div class="step"><b>01 · 自然眨眼</b>轻轻完整眨几次，不挤眼</div><div class="step"><b>02 · 看远处</b>离开屏幕，视线自然移动</div><div class="step"><b>03 · 放松眉心</b>缓慢呼气，不强行闭眼</div><div class="step"><b>04 · 起身走动</b>喝水、活动肩颈</div></div></details><small id="timerHelp">完成休息倒计时自动记入当天。工作结束后，确认开始休息；休息结束后手动开始工作。主网页需保持打开，电脑休眠或浏览器限制可能延迟提醒。</small></section></div><div aria-labelledby="tab-diary" class="page" hidden id="page-diary" role="tabpanel">
   <section class="card diary-card" aria-labelledby="diary-heading">
     <div class="diary-heading">
       <h2 id="diary-heading">身体记录</h2>
@@ -209,7 +336,213 @@ body{font-size:14px;line-height:1.5}main{max-width:1280px;height:100vh;height:10
     </details>
   </section>
 </div>
-<div aria-labelledby="tab-week" class="page" hidden="" id="page-week" role="tabpanel"><section class="card history"><div class="row between"><h2>习惯周历</h2><div class="row"><button id="weekPrev">‹ 上周</button><span class="muted" id="weekLabel"></span><button id="weekNext">下周 ›</button><button id="weekToday">本周</button></div></div><div class="scroll"><table><thead id="weekHead"></thead><tbody id="weekBody"></tbody></table></div><small>点击日期或格子进入补打卡；浅绿=达标，浅黄=部分完成，—=未计划或未记录。历史按当前习惯目标显示。</small></section></div><div aria-labelledby="tab-trend" class="page" hidden="" id="page-trend" role="tabpanel"><section class="card history"><div class="row between"><h2>身体感受趋势</h2><select id="trendRange"><option value="14">最近14天</option><option value="30">最近30天</option></select></div><div id="trend"></div><small>仅展示已记录的评分，缺失值不补零；趋势不代表诊断结果。</small></section></div><div aria-labelledby="tab-data" class="page" hidden="" id="page-data" role="tabpanel"><section class="card history"><div class="row between"><div class="row history-title"><h2>最近14天 · 观察记录</h2><details class="history-notes"><summary>记录位置与参考资料</summary><p>点击日期可回看或补记。空白表示未记录，不等于零。</p><p><span id="storageHelp">通过启动器使用时，记录保存在 data/health.json；独立 HTML 预览时保存于浏览器。仅更新检查需要联网，不上传健康记录。请定期备份。共用电脑上的其他使用者可能访问本地记录。</span>健康参考：<a href="https://www.nhs.uk/symptoms/dry-eyes/" rel="noreferrer" target="_blank">NHS 干眼</a> · <a href="https://www.nei.nih.gov/eye-health-information/eye-conditions-and-diseases/blepharospasm" rel="noreferrer" target="_blank">NEI 眼睑痉挛</a> · <a href="https://www.nei.nih.gov/eye-health-information/eye-conditions-and-diseases/dry-eye/causes-dry-eye" rel="noreferrer" target="_blank">NEI 干眼病因</a></p></details></div><div class="row"><button id="csv">导出 CSV</button><button id="backup">备份 JSON</button><button id="restore">导入备份</button><input accept=".json,application/json" hidden="" id="file" type="file"/></div></div><div class="scroll"><table><thead><tr><th>日期</th><th>习惯</th><th>休息次数</th><th>眼干</th><th>口干</th><th>眉心紧张</th><th>睡眠(h)</th><th>眼睑表现</th></tr></thead><tbody id="history"></tbody></table></div></section></div><div aria-labelledby="editHeading" aria-modal="true" class="editor" hidden="" id="habitEditor" role="dialog"><h3 id="editHeading">新建习惯</h3><div class="fields" style="margin:10px 0"><div class="field"><label for="hn">名称</label><input id="hn" maxlength="60"/></div><div class="field"><label for="hg">分组（可自定义）</label><input id="hg" list="groups" maxlength="30"/><datalist id="groups"></datalist></div><div class="field"><label for="ht">打卡方式</label><select id="ht"><option value="check">完成型</option><option value="count">次数累计</option><option value="time">时长累计</option><option value="number">数值记录</option></select></div><div class="field"><label for="hv">每日目标</label><input id="hv" max="100000" min="0.1" step="any" type="number"/></div><div class="field"><label for="hu">单位</label><input id="hu" maxlength="12"/></div><div class="field"><label for="hf">重复周期</label><select id="hf"><option value="daily">每天</option><option value="workday">周一至周五</option><option value="custom">指定星期</option></select></div></div><div class="row" hidden="" id="weekdayBox"></div><div class="field"><label for="hd">说明（可选）</label><textarea id="hd" maxlength="300" rows="2"></textarea></div><div class="row" style="margin:8px 0"><label><input id="ho" type="checkbox"/> 可选，不计入完成率</label></div><div class="row"><button class="primary" id="saveHabit">保存</button><button id="cancelHabit">取消</button><button id="archiveHabit">归档</button><button id="upHabit">上移</button><button id="downHabit">下移</button></div><p class="status" id="editStatus"></p></div></main><dialog id="updateDialog" style="border:1px solid #d9e5dc;border-radius:16px;padding:22px;width:min(480px,92vw);color:var(--ink);background:white"><div class="row between"><h2>软件更新</h2><button id="updateClose">关闭</button></div><p class="muted" id="updateVersion">当前版本 2.3.1</p><div class="field"><label for="updateRepo">GitHub 更新仓库（用户名/仓库名）</label><input id="updateRepo" placeholder="你的用户名/Slowly-Health" autocomplete="off"></div><label class="task"><input type="checkbox" id="updateAuto" checked>启动时自动检查更新（不自动安装）</label><div class="row" style="flex-wrap:wrap;margin-top:12px"><button id="updateConfig">保存设置</button><button class="primary" id="updateCheck">检查更新</button><button class="primary" id="updateInstall" hidden>安装并重新加载</button><button id="updateRollback" hidden>回退上一版本</button></div><p id="updateMessage" role="status" style="overflow-wrap:anywhere"></p><pre id="updateNotes" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto;font:inherit"></pre><small>仅接受已配置公开仓库的正式 Release 网页附件；更新前备份数据。当前启动器不会自动更新自身。请只使用本人信任的仓库。</small></dialog>
+<div aria-labelledby="tab-mood" class="page" hidden id="page-mood" role="tabpanel">
+  <div class="mood-header">
+    <h2>心情日记</h2>
+    <div class="row">
+      <div class="mood-views" role="group" aria-label="心情日记视图">
+        <button type="button" data-mood-view="record" aria-pressed="true">记录</button>
+        <button type="button" data-mood-view="history" aria-pressed="false">日历与回顾</button>
+        <button type="button" data-mood-view="trend" aria-pressed="false">趋势</button>
+      </div>
+      <button type="button" class="mood-small" id="moodCover">遮住日记</button>
+    </div>
+  </div>
+  <section class="card" id="moodPrivacy" hidden>
+    <h3>日记已遮住</h3>
+    <p class="mood-subtle">日记和备份以明文保存在本机。遮挡只隐藏当前界面。</p>
+    <div class="row"><button type="button" class="primary" id="moodReveal">显示日记</button></div>
+  </section>
+  <p class="status" role="status" id="moodPageStatus"></p>
+  <div class="mood-columns" id="moodRecord" data-mood-panel="record">
+    <section class="card" aria-labelledby="moodEditorTitle">
+      <div class="mood-card-head"><h3 id="moodEditorTitle">此刻的心情</h3><button type="button" class="mood-small" id="moodExpand" aria-expanded="false">写完整日记</button></div>
+      <form id="moodForm" class="mood-form">
+        <fieldset class="mood-emotions">
+          <legend>现在的心情</legend>
+          <div class="mood-options" id="moodOptions"></div>
+        </fieldset>
+        <fieldset class="mood-emotions">
+          <legend>感受标签</legend>
+          <div class="mood-tag-options" id="moodTags"></div>
+        </fieldset>
+        <div class="mood-fields" id="moodLongFields" hidden>
+          <label class="mood-field"><span>记录日期与时间</span><input type="datetime-local" id="moodRecordedAt"></label>
+          <label class="mood-field"><span>精力（选填）</span><select id="moodEnergy"><option value="">未记录</option></select></label>
+          <label class="mood-field mood-title-field" style="grid-column:1/-1"><span>标题（选填）</span><input id="moodTitle" maxlength="120" autocomplete="off"></label>
+        </div>
+        <div class="mood-body-field">
+          <span id="moodBodyLabel">此刻想写下的话（选填）</span>
+          <textarea id="moodBody" aria-labelledby="moodBodyLabel" rows="3" maxlength="12000" placeholder="今天发生了什么？"></textarea>
+          <div id="moodRichWrap" hidden>
+            <div id="moodToolbar" role="toolbar" aria-label="日记正文排版" hidden>
+              <span class="ql-formats">
+                <select class="ql-header" aria-label="段落样式" title="段落样式"><option selected>正文</option><option value="1">一级标题</option><option value="2">二级标题</option><option value="3">三级标题</option></select>
+                <select class="ql-size" aria-label="字号" title="字号"><option value="small">小</option><option selected>默认</option><option value="large">大</option><option value="huge">特大</option></select>
+              </span>
+              <span class="ql-formats">
+                <button type="button" class="ql-bold" aria-label="加粗" title="加粗 (Ctrl+B)"></button>
+                <button type="button" class="ql-italic" aria-label="斜体" title="斜体 (Ctrl+I)"></button>
+                <button type="button" class="ql-underline" aria-label="下划线" title="下划线 (Ctrl+U)"></button>
+                <button type="button" class="ql-strike" aria-label="删除线" title="删除线"></button>
+                <select class="ql-color" aria-label="文字颜色" title="文字颜色"></select>
+                <select class="ql-background" aria-label="文字高亮" title="文字高亮"></select>
+              </span>
+              <span class="ql-formats">
+                <select class="ql-align" aria-label="段落对齐" title="段落对齐"></select>
+                <button type="button" class="ql-indent" value="-1" aria-label="减少缩进" title="减少缩进"></button>
+                <button type="button" class="ql-indent" value="+1" aria-label="增加缩进" title="增加缩进"></button>
+                <button type="button" class="ql-blockquote" aria-label="引用" title="引用"></button>
+                <button type="button" class="ql-list" value="ordered" aria-label="有序列表" title="有序列表"></button>
+                <button type="button" class="ql-list" value="bullet" aria-label="无序列表" title="无序列表"></button>
+                <button type="button" class="ql-list" value="check" aria-label="待办清单" title="待办清单"></button>
+              </span>
+              <span class="ql-formats">
+                <button type="button" data-mood-edit="divider" aria-label="插入文字分隔线" title="插入文字分隔线">分隔</button>
+                <button type="button" data-mood-edit="undo" aria-label="撤销" title="撤销 (Ctrl+Z)">撤销</button>
+                <button type="button" data-mood-edit="redo" aria-label="重做" title="重做 (Ctrl+Y)">重做</button>
+                <button type="button" class="ql-clean" aria-label="清除格式" title="清除格式"></button>
+              </span>
+            </div>
+            <div id="moodRichBody"></div>
+          </div>
+        </div>
+        <div class="row"><button type="submit" class="primary" id="moodSave">保存记录</button><button type="button" class="mood-small" id="moodDiscard" hidden>丢弃草稿</button><button type="button" class="mood-small" id="moodReloadDraft" hidden>载入最新版本</button><p class="status" role="status" id="moodFormStatus"></p></div>
+      </form>
+    </section>
+    <section class="card" aria-labelledby="moodTodayLabel">
+      <div class="mood-card-head"><h3 id="moodTodayLabel">今天的记录</h3><button type="button" class="mood-small" id="moodSeeCalendar">查看日历</button></div>
+      <ul class="mood-list" id="moodTodayList"></ul>
+      <details class="mood-tools">
+        <summary>管理感受标签</summary>
+        <div>
+          <form class="row" id="moodTagForm">
+            <label for="moodTagExisting">标签</label><select id="moodTagExisting"><option value="">新增标签</option></select>
+            <label class="mood-field"><span>标签名称</span><input id="moodTagName" placeholder="例如：有成就感" maxlength="32" required></label>
+            <button type="submit" class="mood-small" id="moodTagSave">添加</button>
+          </form>
+          <p class="status" role="status" id="moodTagStatus"></p>
+        </div>
+      </details>
+      <details class="mood-tools">
+        <summary>习惯联动与隐私</summary>
+        <div>
+          <form class="row" id="moodHabitForm">
+            <label for="moodHabitSelect">选择联动习惯</label><select id="moodHabitSelect"><option value="">关闭联动</option></select>
+            <button type="submit" class="mood-small">保存设置</button>
+          </form>
+          <p class="mood-subtle">按日记日期联动已安排的习惯，每天一次。勾选型自动完成；次数型加 1，最多到目标次数。修改或删除日记会保留原打卡。</p>
+          <p class="mood-subtle">日记及备份以明文保存在本机，可离线使用。</p>
+          <p class="status" role="status" id="moodHabitStatus"></p>
+        </div>
+      </details>
+    </section>
+  </div>
+  <div class="mood-columns" id="moodHistory" data-mood-panel="history" hidden>
+    <section class="card" aria-labelledby="moodMonth">
+      <div class="mood-card-head"><h3 id="moodMonth"></h3><div class="row"><button type="button" class="mood-small" id="moodMonthPrev" aria-label="上个月">‹</button><button type="button" class="mood-small" id="moodMonthToday">本月</button><button type="button" class="mood-small" id="moodMonthNext" aria-label="下个月">›</button></div></div>
+      <div class="mood-calendar" id="moodCalendar" aria-label="心情日历"></div>
+      <p class="mood-subtle">日期下的数字是当天记录数。</p>
+    </section>
+    <section class="card" aria-labelledby="moodHistoryTitle">
+      <div class="mood-card-head"><h3 id="moodHistoryTitle">查找记录</h3><div class="row"><button type="button" class="mood-small" id="moodHistoryClear">清除筛选</button><button type="button" class="mood-small" id="moodBackdate" hidden>补记这天</button></div></div>
+      <div class="mood-filters">
+        <label class="mood-field mood-wide"><span>搜索</span><input type="search" id="moodSearch" placeholder="搜索标题、正文或感受标签"></label>
+        <label class="mood-field"><span>起始日期</span><input type="date" id="moodFilterStart"></label>
+        <label class="mood-field"><span>结束日期</span><input type="date" id="moodFilterEnd"></label>
+        <label class="mood-field"><span>心情</span><select id="moodFilterMood"><option value="">全部心情</option><option value="none">未选心情</option></select></label>
+        <label class="mood-field"><span>感受标签</span><select id="moodFilterTag"><option value="">全部标签</option></select></label>
+      </div>
+      <p class="mood-subtle" id="moodHistoryCount" aria-live="polite"></p>
+      <ul class="mood-list" id="moodHistoryList"></ul>
+    </section>
+  </div>
+  <div class="mood-columns" id="moodTrend" data-mood-panel="trend" hidden>
+    <section class="card">
+      <div class="mood-card-head">
+        <h3>心情变化</h3>
+        <label class="row" for="moodTrendRange">时间范围 <select id="moodTrendRange"><option value="7">最近 7 天</option><option value="30">最近 30 天</option><option value="custom">自选日期</option></select></label>
+      </div>
+      <div class="row" id="moodTrendDates" hidden><label>从 <input type="date" id="moodTrendStart" required></label><label>到 <input type="date" id="moodTrendEnd" required></label></div>
+      <dl class="mood-trend-summary" id="moodTrendSummary"></dl>
+      <div class="mood-trend-chart" id="moodTrendChart"></div>
+      <p class="mood-subtle">每天的平均分只计算当天选了心情的记录。没有评分的日期留空。记录频率和标签统计包含未评分的记录。</p>
+      <details class="mood-tools" id="moodTrendDailyPanel"><summary>查看每日平均分</summary><ol id="moodTrendDaily"></ol></details>
+    </section>
+    <div class="mood-trend-aside">
+      <section class="card"><h3>心情分布</h3><ul class="mood-stat-lines" id="moodDistribution"></ul></section>
+      <section class="card"><h3>常见感受</h3><ul class="mood-stat-lines" id="moodPopularTags"></ul></section>
+    </div>
+  </div>
+  <dialog id="moodDetail" aria-labelledby="moodDetailTitle">
+    <div class="mood-card-head"><h3 id="moodDetailTitle"></h3><button type="button" class="mood-small" id="moodDetailClose">关闭</button></div>
+    <p class="mood-subtle" id="moodDetailMeta"></p>
+    <div id="moodDetailBody"></div>
+    <div id="moodDetailRich" hidden><div id="moodDetailRichBody"></div></div>
+    <div class="row"><button type="button" id="moodDetailEdit">编辑</button><button type="button" class="danger-text" id="moodDetailDelete">删除</button><button type="button" class="mood-small" id="moodDetailCancel" hidden>取消删除</button></div>
+    <p class="status" role="status" id="moodDetailStatus"></p>
+  </dialog>
+</div>
+<div aria-labelledby="tab-week" class="page" hidden="" id="page-week" role="tabpanel"><section class="card history"><div class="row between"><h2>习惯周历</h2><div class="row"><button id="weekPrev">‹ 上周</button><span class="muted" id="weekLabel"></span><button id="weekNext">下周 ›</button><button id="weekToday">本周</button></div></div><div class="scroll"><table><thead id="weekHead"></thead><tbody id="weekBody"></tbody></table></div><small>点击日期或格子进入补打卡；浅绿=达标，浅黄=部分完成，—=未计划或未记录。历史按当前习惯目标显示。</small></section></div><div aria-labelledby="tab-trend" class="page" hidden="" id="page-trend" role="tabpanel"><section class="card history"><div class="row between"><h2>身体感受趋势</h2><select id="trendRange"><option value="14">最近14天</option><option value="30">最近30天</option></select></div><div id="trend"></div><small>仅展示已记录的评分，缺失值不补零；趋势不代表诊断结果。</small></section></div><div aria-labelledby="tab-data" class="page" hidden="" id="page-data" role="tabpanel"><section class="card history"><div class="row between"><div class="row history-title"><h2>最近14天 · 观察记录</h2><details class="history-notes"><summary>记录位置与参考资料</summary><p>点击日期可回看或补记。空白表示未记录，不等于零。</p><p><span id="storageHelp">通过启动器使用时，记录保存在 data/health.json；独立 HTML 预览时保存于浏览器。仅更新检查需要联网，不上传健康记录。请定期备份。共用电脑上的其他使用者可能访问本地记录。</span>健康参考：<a href="https://www.nhs.uk/symptoms/dry-eyes/" rel="noreferrer" target="_blank">NHS 干眼</a> · <a href="https://www.nei.nih.gov/eye-health-information/eye-conditions-and-diseases/blepharospasm" rel="noreferrer" target="_blank">NEI 眼睑痉挛</a> · <a href="https://www.nei.nih.gov/eye-health-information/eye-conditions-and-diseases/dry-eye/causes-dry-eye" rel="noreferrer" target="_blank">NEI 干眼病因</a></p></details></div><div class="row"><button id="csv">导出 CSV</button><button id="backup">备份 JSON</button><button id="restore">导入备份</button><input accept=".json,application/json" hidden="" id="file" type="file"/></div></div><div class="scroll"><table><thead><tr><th>日期</th><th>习惯</th><th>休息次数</th><th>眼干</th><th>口干</th><th>眉心紧张</th><th>睡眠(h)</th><th>眼睑表现</th></tr></thead><tbody id="history"></tbody></table></div></section></div><div aria-labelledby="tab-privacy" class="page" hidden id="page-privacy" role="tabpanel">
+  <section class="card">
+    <div class="row between privacy-heading">
+      <h2>数据与隐私</h2>
+      <p class="muted" id="privacyStorage">正在读取存储状态…</p>
+    </div>
+    <dl class="privacy-metrics" id="privacyStats"></dl>
+    <p id="privacyMigration" class="muted" hidden></p>
+    <p><small>记录、兼容副本和备份均以明文文件保存在本机。软件可离线使用，GitHub 只用于分发软件和检查更新。</small></p>
+    <div class="row privacy-actions">
+      <button class="privacy-action" id="privacyFolder" type="button">打开数据目录</button>
+      <button class="privacy-action" id="privacyCheck" type="button">检查数据完整性</button>
+    </div>
+  </section>
+  <div class="privacy-grid">
+    <section class="card">
+      <h2>备份与导出</h2>
+      <p id="privacyLatest">最近备份 —</p>
+      <p class="danger-text" hidden id="privacyBackupWarning"></p>
+      <form class="row privacy-form" id="privacyAutoForm">
+        <label><input class="privacy-action" id="privacyAutoEnabled" type="checkbox"/> 自动备份</label>
+        <label>每隔 <input aria-label="自动备份间隔天数" class="privacy-action" id="privacyAutoDays" max="30" min="1" required step="1" type="number" value="1"/> 天</label>
+        <button class="privacy-action" id="privacyAutoSave" type="submit">保存设置</button>
+      </form>
+      <div class="row privacy-actions">
+        <button class="primary privacy-action" id="privacyBackup" type="button">立即备份</button>
+        <button class="privacy-action" id="privacyExport" type="button">完整导出 JSON</button>
+        <button class="privacy-action" id="privacyImport" type="button">导入完整 JSON</button>
+        <input accept=".json,application/json" hidden id="privacyImportFile" type="file"/>
+      </div>
+    </section>
+    <section class="card">
+      <h2>历史备份</h2>
+      <p class="muted" id="privacyBackupEmpty">正在读取备份列表…</p>
+      <ul aria-label="历史备份列表" class="privacy-backups" id="privacyBackups"></ul>
+    </section>
+  </div>
+  <p class="status" id="privacyStatus" role="status"></p>
+</div>
+<div aria-labelledby="editHeading" aria-modal="true" class="editor" hidden="" id="habitEditor" role="dialog"><h3 id="editHeading">新建习惯</h3><div class="fields" style="margin:10px 0"><div class="field"><label for="hn">名称</label><input id="hn" maxlength="60"/></div><div class="field"><label for="hg">分组（可自定义）</label><input id="hg" list="groups" maxlength="30"/><datalist id="groups"></datalist></div><div class="field"><label for="ht">打卡方式</label><select id="ht"><option value="check">完成型</option><option value="count">次数累计</option><option value="time">时长累计</option><option value="number">数值记录</option></select></div><div class="field"><label for="hv">每日目标</label><input id="hv" max="100000" min="0.1" step="any" type="number"/></div><div class="field"><label for="hu">单位</label><input id="hu" maxlength="12"/></div><div class="field"><label for="hf">重复周期</label><select id="hf"><option value="daily">每天</option><option value="workday">周一至周五</option><option value="custom">指定星期</option></select></div></div><div class="row" hidden="" id="weekdayBox"></div><div class="field"><label for="hd">说明（可选）</label><textarea id="hd" maxlength="300" rows="2"></textarea></div><div class="row" style="margin:8px 0"><label><input id="ho" type="checkbox"/> 可选，不计入完成率</label></div><div class="row"><button class="primary" id="saveHabit">保存</button><button id="cancelHabit">取消</button><button id="archiveHabit">归档</button><button id="upHabit">上移</button><button id="downHabit">下移</button></div><p class="status" id="editStatus"></p></div></main><dialog aria-labelledby="privacyRestoreHeading" id="privacyRestoreDialog">
+  <h2 id="privacyRestoreHeading">恢复这份备份？</h2>
+  <p class="muted" id="privacyRestoreSource"></p>
+  <p id="privacyRestoreMessage"></p>
+  <dl class="privacy-metrics" id="privacyRestoreStats"></dl>
+  <p class="status" id="privacyRestoreStatus" role="status"></p>
+  <div class="row privacy-actions">
+    <button autofocus class="privacy-action" id="privacyRestoreCancel" type="button">取消</button>
+    <button class="primary privacy-action" id="privacyRestoreConfirm" type="button">确认恢复</button>
+  </div>
+</dialog>
+<dialog id="updateDialog" style="border:1px solid #d9e5dc;border-radius:16px;padding:22px;width:min(480px,92vw);color:var(--ink);background:white"><div class="row between"><h2>软件更新</h2><button id="updateClose">关闭</button></div><p class="muted" id="updateVersion">当前版本 2.3.1</p><div class="field"><label for="updateRepo">GitHub 更新仓库（用户名/仓库名）</label><input id="updateRepo" placeholder="你的用户名/Slowly-Health" autocomplete="off"></div><label class="task"><input type="checkbox" id="updateAuto" checked>启动时自动检查更新（不自动安装）</label><div class="row" style="flex-wrap:wrap;margin-top:12px"><button id="updateConfig">保存设置</button><button class="primary" id="updateCheck">检查更新</button><button class="primary" id="updateInstall" hidden>安装并重新加载</button><button id="updateRollback" hidden>回退上一版本</button></div><p id="updateMessage" role="status" style="overflow-wrap:anywhere"></p><pre id="updateNotes" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto;font:inherit"></pre><small>仅接受已配置公开仓库的正式 Release 网页附件；更新前备份数据。当前启动器不会自动更新自身。请只使用本人信任的仓库。</small></dialog>
+<dialog id="habitGroupsDialog" aria-labelledby="habitGroupsHeading">
+  <div class="row between"><h2 id="habitGroupsHeading">管理分组</h2><button type="button" id="habitGroupClose">关闭</button></div>
+  <ul id="habitGroupList" aria-label="我的分组"></ul>
+  <form id="habitGroupForm">
+    <div class="field"><label for="habitGroupName">分组名称</label><input id="habitGroupName" maxlength="30" autocomplete="off" required/></div>
+    <div class="row"><button class="primary" id="habitGroupSave" type="submit">新增分组</button><button id="habitGroupCancelEdit" type="button" hidden>取消改名</button></div>
+    <p id="habitGroupStatus" class="status" role="status"></p>
+  </form>
+</dialog>
 <script>
 'use strict';const $=id=>document.getElementById(id),KEY='eye-care-journal-v2',OLD='eye-care-journal-v1';const habits=[['睡眠规律','昨晚尽量睡足7–9小时'],['工间休息','今天有规律地离开屏幕'],['自然眨眼','轻柔完整，不用力挤眼'],['办公环境','避免风直吹，屏幕略低于视线'],['放松眉心','自然呼吸，不强迫睁眼或闭眼'],['口腔与饮水','按需饮水，做好口腔护理'],['睡前减少屏幕','为睡眠留出放松时间']];const symptoms=[['dry','眼睛干涩'],['mouth','口干'],['tight','眉心紧张'],['sting','眼睛刺激感']];const lids=['无明显异常','局部眼皮跳动','不自主闭眼','睁眼困难','频繁眨眼或眯眼'];const diaryInputs=['sleep','screen','drops','reaction','note'];const fields=[...diaryInputs,...symptoms.map(x=>x[0])];const blank=()=>({habits:[],breaks:0,lids:[],warm:false});const localDay=(d=new Date())=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;const dateShift=(s,n)=>{const d=new Date(s+'T12:00:00');d.setDate(d.getDate()+n);return localDay(d)};const defaultHabits=()=>habits.map((h,i)=>({id:'h'+i,n:h[0],desc:h[1],g:i===0||i===5||i===6?'生活':'护眼',type:i===1?'count':'check',goal:i===1?6:1,u:i===1?'次':'',freq:'daily',week:[1,2,3,4,5,6,0],optional:false,archived:false,since:''})).concat([{id:'warm',n:'温热敷眼',desc:'温热不烫，不压眼球，不舒服就跳过。',g:'护眼',type:'time',goal:10,u:'分钟',freq:'daily',week:[1,2,3,4,5,6,0],optional:true,archived:false,since:''}]);
 let db={days:{},care:{},settings:{work:30,rest:5,sound:false},habits:defaultHabits()};
@@ -249,6 +582,9 @@ let migrated=false;if(managed){try{session=localApi('/api/state');revision=sessi
 let chosen=localDay(),weekOffset=0,editId=null;function current(){return db.days[chosen]||(db.days[chosen]={...blank(),values:{}})}
 const desktopPreview = session?.updatesEnabled === false;
 const sharedTimer = session?.sharedTimer === true;
+const privacyEnabled = session?.dataManagement === true;
+$('tab-privacy').hidden = !privacyEnabled;
+$('tab-mood').hidden = session?.moodJournal !== true;
 if (desktopPreview) {
   if (session.updatesMode === 'desktop-full') {
     $('appVersion').textContent = '个人健康习惯 · 桌面版 ' + session.version;
@@ -259,16 +595,93 @@ if (desktopPreview) {
   $('timerHelp').textContent = sharedTimer
     ? '关闭工作台后，计时继续。退出应用、锁屏或休眠会暂停计时，之后可手动继续。'
     : '暂停后会保留剩余时间。运行中关闭应用时，下次打开按原定结束时间恢复。工作结束后，请确认开始休息。';
-  $('storageHelp').textContent = '健康记录默认保存在 %LOCALAPPDATA%\\SlowlyHealthDesktop\\data\\health.json。请定期备份。共用电脑上的其他使用者可能访问本地记录。';
+  $('storageHelp').textContent = privacyEnabled
+    ? '健康记录保存在本机 SQLite 数据库中。打开「数据与隐私」可查看存储状态、备份和完整性检查。'
+    : '健康记录默认保存在 %LOCALAPPDATA%\\SlowlyHealthDesktop\\data\\health.json。请定期备份。共用电脑上的其他使用者可能访问本地记录。';
 }
 function store(){try{if(managed){if(!session)throw Error('未读取原记录');const payload={revision,data:db,import:importing};if(desktopPreview&&!sharedTimer)payload.timer={phase,remaining,deadline:running?deadline:null};const r=localApi('/api/save',payload);revision=r.revision;for(const day of r.restCredits||[]){const record=db.days[day]||(db.days[day]=blank());record.breaks=(Number(record.breaks)||0)+1;record.values={...record.values,h1:record.breaks};}}else{localStorage.setItem(KEY,JSON.stringify(db))}saveFailed=false;$('saved').textContent='已保存到本机 · '+new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'});$('globalSave').textContent='已保存';$('saved').style.color='';return true}catch(e){saveFailed=true;$('saved').textContent='保存失败：'+e.message+'；请导出 JSON 备份。';$('globalSave').textContent='⚠ 保存失败，请备份';$('saved').style.color='#a44';return false}}
 
 function habitValue(h,r){return Number(r?.values?.[h.id]||0)}function scheduled(h,d){return (!h.since||d>=h.since)&&(!h.archivedAt||d<h.archivedAt)&&(h.freq==='daily'||(h.freq==='workday'?[1,2,3,4,5]:h.week||[]).includes(new Date(d+'T12:00:00').getDay()))}function active(d){return db.habits.filter(h=>scheduled(h,d)&&(!h.archived||h.archivedAt>d))}function progress(d,r){const a=active(d).filter(h=>!h.optional);return [a.filter(h=>habitValue(h,r)>=h.goal).length,a.length]}
 function change(){store();renderStats();renderHistory();renderHabits();renderWeek();renderTrend()}
 function node(tag,txt,cls){const x=document.createElement(tag);if(txt!=null)x.textContent=txt;if(cls)x.className=cls;return x}function btn(txt,fn){const b=node('button',txt);b.type='button';b.onclick=fn;return b}
+
+function storedHabitGroups(value) {
+  return Array.isArray(value) ? value.filter(group => typeof group === 'string' && group.trim()) : [];
+}
+
+function habitGroupNames() {
+  return [...new Set([...storedHabitGroups(db.habits.map(habit => habit.g)), ...storedHabitGroups(db.habitGroups)])];
+}
+
+let editingHabitGroup = null;
+function editHabitGroup(group = null) {
+  editingHabitGroup = group;
+  $('habitGroupName').value = group || '';
+  $('habitGroupSave').textContent = group === null ? '新增分组' : '保存名称';
+  $('habitGroupCancelEdit').hidden = group === null;
+  $('habitGroupStatus').textContent = '';
+  $('habitGroupName').focus();
+  if (group !== null) $('habitGroupName').select();
+}
+
+function renderHabitGroupList() {
+  $('habitGroupList').replaceChildren(...habitGroupNames().map(group => {
+    const row = node('li');
+    const rename = btn('改名', () => editHabitGroup(group));
+    rename.setAttribute('aria-label', `给${group}改名`);
+    row.append(node('span', group), rename);
+    return row;
+  }));
+}
+
+$('manageGroups').onclick = () => {
+  renderHabitGroupList();
+  $('habitGroupsDialog').showModal();
+  editHabitGroup();
+};
+$('habitGroupClose').onclick = () => $('habitGroupsDialog').close();
+$('habitGroupsDialog').onclose = () => $('manageGroups').focus();
+$('habitGroupCancelEdit').onclick = () => editHabitGroup();
+$('habitGroupForm').onsubmit = event => {
+  event.preventDefault();
+  const name = $('habitGroupName').value.trim();
+  const old = editingHabitGroup;
+  if (!name || name.length > 30) {
+    $('habitGroupStatus').textContent = '请输入 1 到 30 个字符的分组名称。';
+    return;
+  }
+  if (habitGroupNames().some(group => group !== old && group.toLocaleLowerCase() === name.toLocaleLowerCase())) {
+    $('habitGroupStatus').textContent = '这个分组名称已经存在。';
+    return;
+  }
+  if (name === old) {
+    editHabitGroup();
+    return;
+  }
+  const saved = db;
+  const selectedGroup = $('groupFilter').value;
+  db = {
+    ...db,
+    habitGroups: [...new Set([...storedHabitGroups(db.habitGroups).filter(group => group !== old), name])],
+    habits: old === null ? db.habits : db.habits.map(habit => habit.g === old ? {...habit, g: name} : habit),
+  };
+  if (!store()) {
+    db = saved;
+    $('habitGroupStatus').textContent = '分组保存失败。' + $('saved').textContent;
+    return;
+  }
+  renderDay();
+  if (selectedGroup === old) {
+    $('groupFilter').value = name;
+    renderHabits();
+  }
+  renderHabitGroupList();
+  editHabitGroup();
+  $('habitGroupStatus').textContent = old === null ? '已新增分组。' : '已更新分组名称。';
+};
 function setValue(h,v){const r=current();r.values=r.values||{};r.values[h.id]=Math.max(0,Math.min(100000,Number(v)||0));if(h.id==='h1')r.breaks=r.values[h.id];change()}
-function renderHabits(){const root=$('tasks'),filter=$('groupFilter'),prev=filter.value,groups=[...new Set(db.habits.map(h=>h.g))];filter.replaceChildren(new Option('全部分组',''),...groups.map(g=>new Option(g,g)));filter.value=groups.includes(prev)?prev:'';$('groups').replaceChildren(...groups.map(g=>new Option(g)));root.replaceChildren();const r=current();for(const h of db.habits){if(filter.value&&h.g!==filter.value)continue;if(h.archived&&!$('showArchived').checked&&!(h.archivedAt>chosen))continue;const row=node('div',null,'habit-row'),info=node('div',null,'habit-info'),v=habitValue(h,r),on=scheduled(h,chosen)&&(!h.archived||h.archivedAt>chosen);info.append(node('b',h.n+(h.archived?' · 已归档':'')),node('small',h.g+(h.optional?' · 可选':'')+(!on?' · 今日未安排':'')));if(h.desc)info.append(node('small',h.desc));row.append(info);if(h.type==='check'){const c=document.createElement('input');c.type='checkbox';c.checked=v>=h.goal;c.disabled=!on;c.setAttribute('aria-label',h.n);c.onchange=()=>setValue(h,c.checked?1:0);row.append(c)}else{info.append(node('small',`${v} / ${h.goal} ${h.u}`));if(h.id==='warm'&&r.legacyWarm&&!v)info.append(node('small','旧版已打卡，时长未记录'));if(h.id==='h1'&&r.legacyBreakCheck&&!v)info.append(node('small','旧版已打卡，次数未记录'));const bar=node('div',null,'bar mini'),fill=node('div');fill.style.width=Math.min(100,v/h.goal*100)+'%';bar.append(fill);info.append(bar);const step=h.type==='time'?5:1;const minus=btn('−',()=>setValue(h,v-step));minus.disabled=!on||v<=0;const plus=btn(h.type==='time'?'+5':'+1',()=>setValue(h,v+step));plus.disabled=!on;const exact=btn('记录',()=>{const x=prompt('输入累计值（'+h.u+'）',String(v));if(x!==null&&x.trim()!==''&&Number.isFinite(Number(x))&&Number(x)>=0)setValue(h,Number(x))});exact.disabled=!on;row.append(minus,plus,exact)}row.append(btn('编辑',()=>openEditor(h)));root.append(row)}if(!root.children.length)root.append(node('p','这里还没有习惯，点击「新建」添加。','muted'))}
-$('groupFilter').onchange=renderHabits;$('showArchived').onchange=renderHabits;const wd=[1,2,3,4,5,6,0];for(const [i,d] of wd.entries()){const l=node('label'),c=document.createElement('input');c.type='checkbox';c.id='wd'+d;l.append(c,document.createTextNode('周'+'一二三四五六日'[i]));$('weekdayBox').append(l)}function editorType(){const t=$('ht').value;$('hv').disabled=t==='check';$('hu').disabled=t==='check';if(t==='check'){$('hv').value=1;$('hu').value=''}}$('ht').onchange=()=>{const t=$('ht').value;$('hv').value=t==='time'?10:1;$('hu').value=t==='time'?'分钟':t==='count'?'次':'';editorType()};$('hf').onchange=()=>$('weekdayBox').hidden=$('hf').value!=='custom';function openEditor(h){editId=h?.id||null;$('habitEditor').hidden=false;$('editHeading').textContent=h?'编辑习惯':'新建习惯';$('hn').value=h?.n||'';$('hg').value=h?.g||'护眼';$('ht').value=h?.type||'check';$('hv').value=h?.goal||1;$('hu').value=h?.u||'';$('hf').value=h?.freq||'daily';$('hd').value=h?.desc||'';$('ho').checked=!!h?.optional;wd.forEach(d=>$('wd'+d).checked=(h?.week||wd).includes(d));$('hf').onchange();editorType();$('archiveHabit').hidden=!h;$('archiveHabit').textContent=h?.archived?'恢复习惯':'归档';$('upHabit').hidden=$('downHabit').hidden=!h;$('editStatus').textContent='';$('hn').focus()}
+function renderHabits(){const root=$('tasks'),filter=$('groupFilter'),prev=filter.value,groups=habitGroupNames();filter.replaceChildren(new Option('全部分组',''),...groups.map(g=>new Option(g,g)));filter.value=groups.includes(prev)?prev:'';$('groups').replaceChildren(...groups.map(g=>new Option(g)));root.replaceChildren();const r=current();for(const h of db.habits){if(filter.value&&h.g!==filter.value)continue;if(h.archived&&!$('showArchived').checked&&!(h.archivedAt>chosen))continue;const row=node('div',null,'habit-row'),info=node('div',null,'habit-info'),v=habitValue(h,r),on=scheduled(h,chosen)&&(!h.archived||h.archivedAt>chosen);info.append(node('b',h.n+(h.archived?' · 已归档':'')),node('small',h.g+(h.optional?' · 可选':'')+(!on?' · 今日未安排':'')));if(h.desc)info.append(node('small',h.desc));row.append(info);if(h.type==='check'){const c=document.createElement('input');c.type='checkbox';c.checked=v>=h.goal;c.disabled=!on;c.setAttribute('aria-label',h.n);c.onchange=()=>setValue(h,c.checked?1:0);row.append(c)}else{info.append(node('small',`${v} / ${h.goal} ${h.u}`));if(h.id==='warm'&&r.legacyWarm&&!v)info.append(node('small','旧版已打卡，时长未记录'));if(h.id==='h1'&&r.legacyBreakCheck&&!v)info.append(node('small','旧版已打卡，次数未记录'));const bar=node('div',null,'bar mini'),fill=node('div');fill.style.width=Math.min(100,v/h.goal*100)+'%';bar.append(fill);info.append(bar);const step=h.type==='time'?5:1;const minus=btn('−',()=>setValue(h,v-step));minus.disabled=!on||v<=0;const plus=btn(h.type==='time'?'+5':'+1',()=>setValue(h,v+step));plus.disabled=!on;const exact=btn('记录',()=>{const x=prompt('输入累计值（'+h.u+'）',String(v));if(x!==null&&x.trim()!==''&&Number.isFinite(Number(x))&&Number(x)>=0)setValue(h,Number(x))});exact.disabled=!on;row.append(minus,plus,exact)}row.append(btn('编辑',()=>openEditor(h)));root.append(row)}if(!root.children.length)root.append(node('p','这里还没有习惯，点击「新建」添加。','muted'))}
+$('groupFilter').onchange=renderHabits;$('showArchived').onchange=renderHabits;const wd=[1,2,3,4,5,6,0];for(const [i,d] of wd.entries()){const l=node('label'),c=document.createElement('input');c.type='checkbox';c.id='wd'+d;l.append(c,document.createTextNode('周'+'一二三四五六日'[i]));$('weekdayBox').append(l)}function editorType(){const t=$('ht').value;$('hv').disabled=t==='check';$('hu').disabled=t==='check';if(t==='check'){$('hv').value=1;$('hu').value=''}}$('ht').onchange=()=>{const t=$('ht').value;$('hv').value=t==='time'?10:1;$('hu').value=t==='time'?'分钟':t==='count'?'次':'';editorType()};$('hf').onchange=()=>$('weekdayBox').hidden=$('hf').value!=='custom';function openEditor(h){editId=h?.id||null;$('habitEditor').hidden=false;$('editHeading').textContent=h?'编辑习惯':'新建习惯';$('hn').value=h?.n||'';const availableGroups=habitGroupNames();$('hg').value=h?.g||$('groupFilter').value||(availableGroups.includes('护眼')?'护眼':availableGroups[0])||'其他';$('ht').value=h?.type||'check';$('hv').value=h?.goal||1;$('hu').value=h?.u||'';$('hf').value=h?.freq||'daily';$('hd').value=h?.desc||'';$('ho').checked=!!h?.optional;wd.forEach(d=>$('wd'+d).checked=(h?.week||wd).includes(d));$('hf').onchange();editorType();$('archiveHabit').hidden=!h;$('archiveHabit').textContent=h?.archived?'恢复习惯':'归档';$('upHabit').hidden=$('downHabit').hidden=!h;$('editStatus').textContent='';$('hn').focus()}
 $('addHabit').onclick=()=>openEditor();$('cancelHabit').onclick=()=>$('habitEditor').hidden=true;$('saveHabit').onclick=()=>{const n=$('hn').value.trim(),type=$('ht').value,goal=type==='check'?1:Number($('hv').value),week=wd.filter(d=>$('wd'+d).checked),old=db.habits.find(h=>h.id===editId);if(!n||!Number.isFinite(goal)||goal<=0||goal>100000||($('hf').value==='custom'&&!week.length)){$('editStatus').textContent='请填写名称、有效目标及重复日期。';return}if(old&&old.type!==type){$('editStatus').textContent='为保留历史单位，请归档此习惯并新建另一种打卡类型。';return}const h={...old,id:old?.id||('u'+Date.now()+Math.random().toString(36).slice(2,7)),n,g:$('hg').value.trim()||'其他',type,goal,u:type==='check'?'':$('hu').value.trim(),freq:$('hf').value,week,desc:$('hd').value.trim(),optional:$('ho').checked,since:old?.since??chosen,archived:old?.archived||false};if(old)db.habits=db.habits.map(x=>x.id===h.id?h:x);else db.habits.push(h);$('habitEditor').hidden=true;change()};$('archiveHabit').onclick=()=>{const h=db.habits.find(x=>x.id===editId);if(!h)return;if(h.id==='h1'){alert('工间休息与计时器联动，不能归档；可以设为可选。');return}h.archived=!h.archived;h.archivedAt=h.archived?localDay():'';$('habitEditor').hidden=true;change()};function move(n){const i=db.habits.findIndex(x=>x.id===editId),j=i+n;if(i>=0&&j>=0&&j<db.habits.length){[db.habits[i],db.habits[j]]=[db.habits[j],db.habits[i]];change()}}$('upHabit').onclick=()=>move(-1);$('downHabit').onclick=()=>move(1);
 function renderWeek(){const today=localDay(),monday=dateShift(today,-((new Date(today+'T12:00:00').getDay()+6)%7)+weekOffset*7),days=Array.from({length:7},(_,i)=>dateShift(monday,i));$('weekLabel').textContent=monday.slice(5)+' — '+days[6].slice(5);$('weekNext').disabled=weekOffset>=0;const head=node('tr');head.append(node('th','习惯'));days.forEach((d,i)=>{const c=node('th',null,'week-cell');const b=btn('周'+'一二三四五六日'[i]+' '+d.slice(5),()=>{setDay(d);showPage('today')});b.disabled=d>today;if(d===chosen)b.className='full';c.append(b);head.append(c)});$('weekHead').replaceChildren(head);const body=$('weekBody');body.replaceChildren();for(const h of db.habits.filter(h=>days.some(d=>scheduled(h,d))||days.some(d=>habitValue(h,db.days[d])>0))){const tr=node('tr');tr.append(node('td',h.n));for(const d of days){const r=db.days[d],v=habitValue(h,r),td=node('td',null,'week-cell'),b=btn(d>today||!scheduled(h,d)?'—':v>=h.goal?'✓':v>0?String(v):'·',()=>{setDay(d);showPage('today')});b.disabled=d>today;b.className=v>=h.goal?'full':v>0?'partial':d>today?'future':'';b.title=d+' '+h.n+' '+v+'/'+h.goal;td.append(b);tr.append(td)}body.append(tr)}}$('weekPrev').onclick=()=>{weekOffset--;renderWeek()};$('weekNext').onclick=()=>{weekOffset=Math.min(0,weekOffset+1);renderWeek()};$('weekToday').onclick=()=>{weekOffset=0;renderWeek()};
 function renderTrend(){const n=Number($('trendRange').value),days=Array.from({length:n},(_,i)=>dateShift(localDay(),i-n+1)),colors=['#38785f','#b38446','#8271a0','#b66d68'];let svg='<svg class="trend-svg" viewBox="0 0 800 230" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="症状评分趋势">';const x=i=>45+i*730/(n-1),y=v=>190-v*16;for(let v=0;v<=10;v+=2)svg+=`<line x1="45" y1="${y(v)}" x2="775" y2="${y(v)}" stroke="#e1e9e3"/><text x="30" y="${y(v)+4}" text-anchor="end" fill="#6b7e75" font-size="12">${v}</text>`;for(let j=0;j<symptoms.length;j++){let prev=null;days.forEach((d,i)=>{const raw=db.days[d]?.[symptoms[j][0]];if(raw==null||raw===''||!Number.isFinite(Number(raw))){prev=null;return}const a=[x(i),y(Math.max(0,Math.min(10,Number(raw))))];if(prev)svg+=`<line x1="${prev[0]}" y1="${prev[1]}" x2="${a[0]}" y2="${a[1]}" stroke="${colors[j]}" stroke-width="2"/>`;svg+=`<circle cx="${a[0]}" cy="${a[1]}" r="3" fill="${colors[j]}"/>`;prev=a});svg+=`<text x="${55+j*180}" y="14" fill="${colors[j]}" font-size="13">${symptoms[j][1]}</text>`}for(const i of [0,Math.floor((n-1)/2),n-1])svg+=`<text x="${x(i)}" y="210" font-size="12" text-anchor="middle" fill="#6b7e75">${days[i].slice(5)}</text>`;$('trend').innerHTML=svg+'</svg>'}$('trendRange').onchange=renderTrend;
@@ -374,6 +787,7 @@ function applySharedTimer(snapshot) {
     snapshot = fresh.timer;
     syncTimerSettings();
     renderStats(); renderHistory(); renderHabits(); renderWeek(); renderTrend();
+    window.refreshVisibleMood?.();
   }
   sharedSequence = snapshot.seq;
   phase = snapshot.phase;
@@ -523,9 +937,36 @@ if (desktopPreview && !sharedTimer) {
     },
   };
 }
-function download(name,body,type){const url=URL.createObjectURL(new Blob([body],{type})),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}function csvCell(v){let s=String(v??'');if(/^[=+\-@\t\r]/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"'}$('csv').onclick=()=>{const head=['日期','习惯完成数','休息次数','热敷','眼干','口干','眉心紧张','刺激感','睡眠小时','屏幕小时','滴眼次数','滴眼反应','眼睑表现','备注',...db.habits.map(h=>h.n+'（'+(h.u||'完成')+'）')];const rows=[head,...Object.entries(db.days).sort(([a],[b])=>a.localeCompare(b)).map(([d,r])=>[d,progress(d,r).join('/'),r.breaks,r.values?.warm??(r.legacyWarm?'旧版已打卡':''),r.dry,r.mouth,r.tight,r.sting,r.sleep,r.screen,r.drops,r.reaction,r.lids.map(i=>lids[i]).join('、'),r.note,...db.habits.map(h=>r.values?.[h.id]??'')])];download('护眼记录_'+localDay()+'.csv','\ufeff'+rows.map(row=>row.map(csvCell).join(',')).join('\r\n'),'text/csv;charset=utf-8')};$('backup').onclick=()=>download('护眼备份_'+localDay()+'.json',JSON.stringify(db,null,2),'application/json');$('restore').onclick=()=>$('file').click();$('file').onchange=async e=>{try{const f=e.target.files[0];if(!f)return;let data=JSON.parse(await f.text());if(data&&Number.isInteger(data.revision)&&data.data)data=data.data;if(!data.days||typeof data.days!=='object'||Array.isArray(data.days))throw Error();if(!Array.isArray(data.habits))data=migrate(data);const clean={};const ids=new Set();const hh=data.habits.map(h=>{if(!h||typeof h.id!=='string'||ids.has(h.id)||typeof h.n!=='string'||!['check','count','time','number'].includes(h.type)||!Number.isFinite(h.goal)||h.goal<=0)throw Error();ids.add(h.id);return {...h,n:h.n.slice(0,60),g:String(h.g||'其他'),desc:String(h.desc||''),u:String(h.u||''),freq:['daily','workday','custom'].includes(h.freq)?h.freq:'daily',week:Array.isArray(h.week)?h.week.filter(i=>wd.includes(i)):wd}});if(!hh.some(h=>h.id==='h1'))throw Error();for(const [d,r] of Object.entries(data.days)){if(!/^\d{4}-\d{2}-\d{2}$/.test(d)||!r||typeof r!=='object')throw Error();const q={...blank(),values:{},legacyWarm:!!r.legacyWarm,legacyBreakCheck:!!r.legacyBreakCheck};q.lids=[...new Set((Array.isArray(r.lids)?r.lids:[]).filter(i=>Number.isInteger(i)&&i>=0&&i<lids.length))];for(const [k,v] of Object.entries(r.values||{}))if(ids.has(k)&&Number.isFinite(Number(v))&&Number(v)>=0)q.values[k]=Math.min(100000,Number(v));q.breaks=Math.max(0,Math.floor(Number(r.breaks)||0));q.values.h1=q.values.h1??q.breaks;for(const id of fields)if(typeof r[id]==='string'||typeof r[id]==='number')q[id]=String(r[id]);clean[d]=q}if(!confirm('导入将替换当前全部习惯和记录。请确认已备份当前数据。'))return;db={...db,settings:{...db.settings,...data.settings},days:clean,habits:hh,care:{appointment:!!data.care?.appointment,internal:!!data.care?.internal}};for(const id of ['appointment','internal'])$(id).checked=db.care[id];syncTimerSettings();resetTimer(false);importing=true;const ok=store();importing=false;renderDay();alert(ok?'导入成功。':'导入数据暂在内存中，保存失败，请导出备份。')}catch(err){alert('无法导入：请选择有效的 V1 或 V2 JSON 备份。')}finally{e.target.value=''}};renderDay();if(migrated){store();$('saved').textContent='已迁移旧版记录；旧版未记录的热敷时长和休息次数不会推算。'}
+function download(name,body,type){const url=URL.createObjectURL(new Blob([body],{type})),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}function csvCell(v){let s=String(v??'');if(/^[=+\-@\t\r]/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"'}$('csv').onclick=()=>{const head=['日期','习惯完成数','休息次数','热敷','眼干','口干','眉心紧张','刺激感','睡眠小时','屏幕小时','滴眼次数','滴眼反应','眼睑表现','备注',...db.habits.map(h=>h.n+'（'+(h.u||'完成')+'）')];const rows=[head,...Object.entries(db.days).sort(([a],[b])=>a.localeCompare(b)).map(([d,r])=>[d,progress(d,r).join('/'),r.breaks,r.values?.warm??(r.legacyWarm?'旧版已打卡':''),r.dry,r.mouth,r.tight,r.sting,r.sleep,r.screen,r.drops,r.reaction,r.lids.map(i=>lids[i]).join('、'),r.note,...db.habits.map(h=>r.values?.[h.id]??'')])];download('护眼记录_'+localDay()+'.csv','\ufeff'+rows.map(row=>row.map(csvCell).join(',')).join('\r\n'),'text/csv;charset=utf-8')};$('backup').onclick=()=>download('护眼备份_'+localDay()+'.json',JSON.stringify(db,null,2),'application/json');$('restore').onclick=()=>$('file').click();$('file').onchange=async e=>{try{const f=e.target.files[0];if(!f)return;let data=JSON.parse(await f.text());if(data&&Number.isInteger(data.revision)&&data.data)data=data.data;if(!data.days||typeof data.days!=='object'||Array.isArray(data.days))throw Error();if(!Array.isArray(data.habits))data=migrate(data);const clean={};const ids=new Set();const hh=data.habits.map(h=>{if(!h||typeof h.id!=='string'||ids.has(h.id)||typeof h.n!=='string'||!['check','count','time','number'].includes(h.type)||!Number.isFinite(h.goal)||h.goal<=0)throw Error();ids.add(h.id);return {...h,n:h.n.slice(0,60),g:String(h.g||'其他'),desc:String(h.desc||''),u:String(h.u||''),freq:['daily','workday','custom'].includes(h.freq)?h.freq:'daily',week:Array.isArray(h.week)?h.week.filter(i=>wd.includes(i)):wd}});if(!hh.some(h=>h.id==='h1'))throw Error();for(const [d,r] of Object.entries(data.days)){if(!/^\d{4}-\d{2}-\d{2}$/.test(d)||!r||typeof r!=='object')throw Error();const q={...blank(),values:{},legacyWarm:!!r.legacyWarm,legacyBreakCheck:!!r.legacyBreakCheck};q.lids=[...new Set((Array.isArray(r.lids)?r.lids:[]).filter(i=>Number.isInteger(i)&&i>=0&&i<lids.length))];for(const [k,v] of Object.entries(r.values||{}))if(ids.has(k)&&Number.isFinite(Number(v))&&Number(v)>=0)q.values[k]=Math.min(100000,Number(v));q.breaks=Math.max(0,Math.floor(Number(r.breaks)||0));q.values.h1=q.values.h1??q.breaks;for(const id of fields)if(typeof r[id]==='string'||typeof r[id]==='number')q[id]=String(r[id]);clean[d]=q}if(!confirm('导入将替换当前全部习惯和记录。请确认已备份当前数据。'))return;db={...db,settings:{...db.settings,...data.settings},days:clean,habits:hh,habitGroups:storedHabitGroups(data.habitGroups),care:{appointment:!!data.care?.appointment,internal:!!data.care?.internal}};for(const id of ['appointment','internal'])$(id).checked=db.care[id];syncTimerSettings();resetTimer(false);importing=true;const ok=store();importing=false;renderDay();alert(ok?'导入成功。':'导入数据暂在内存中，保存失败，请导出备份。')}catch(err){alert('无法导入：请选择有效的 V1 或 V2 JSON 备份。')}finally{e.target.value=''}};renderDay();if(migrated){store();$('saved').textContent='已迁移旧版记录；旧版未记录的热敷时长和休息次数不会推算。'}
 
-let selectedPage='today';function showPage(page){if(!['today','diary','week','trend','data'].includes(page))return;selectedPage=page;document.querySelectorAll('.page').forEach(p=>{p.hidden=p.id!=='page-'+page});document.querySelectorAll('[data-page]').forEach(b=>{const active=b.dataset.page===page;b.setAttribute('aria-selected',String(active));b.tabIndex=active?0:-1});}document.querySelectorAll('[data-page]').forEach(b=>{b.onclick=()=>showPage(b.dataset.page);b.onkeydown=e=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;e.preventDefault();const a=[...document.querySelectorAll('[data-page]')],i=a.indexOf(b),j=e.key==='Home'?0:e.key==='End'?a.length-1:(i+(e.key==='ArrowRight'?1:-1)+a.length)%a.length;showPage(a[j].dataset.page);a[j].focus()}});$('timerShortcut').onclick=()=>showPage('today');$('openCare').onclick=()=>{showPage('diary');document.querySelector('.care-card details').open=true;document.querySelector('.care-card').scrollIntoView({block:'nearest'})};document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('habitEditor').hidden){$('habitEditor').hidden=true;$('addHabit').focus()}});showPage('today');
+let selectedPage = 'today';
+const pageTabs = [...document.querySelectorAll('.top-tabs [data-page]:not([hidden])')];
+function showPage(page) {
+  if (!pageTabs.some(tab => tab.dataset.page === page)) return;
+  selectedPage = page;
+  document.querySelectorAll('.page').forEach(panel => panel.hidden = panel.id !== 'page-' + page);
+  pageTabs.forEach(tab => {
+    const active = tab.dataset.page === page;
+    tab.setAttribute('aria-selected', String(active));
+    tab.tabIndex = active ? 0 : -1;
+  });
+  if (page === 'privacy') refreshPrivacy();
+  if (page === 'mood') window.refreshVisibleMood?.();
+}
+pageTabs.forEach((tab, index) => {
+  tab.onclick = () => showPage(tab.dataset.page);
+  tab.onkeydown = event => {
+    const {key} = event;
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(key)) return;
+    event.preventDefault();
+    const count = pageTabs.length;
+    const next = key === 'Home' ? 0 : key === 'End' ? count - 1
+      : (index + (key === 'ArrowRight' ? 1 : -1) + count) % count;
+    showPage(pageTabs[next].dataset.page);
+    pageTabs[next].focus();
+  };
+});
+$('timerShortcut').onclick=()=>showPage('today');$('openCare').onclick=()=>{showPage('diary');document.querySelector('.care-card details').open=true;document.querySelector('.care-card').scrollIntoView({block:'nearest'})};document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('habitEditor').hidden){$('habitEditor').hidden=true;$('addHabit').focus()}});showPage('today');
 
 let updateCandidate=null,updateBusy=false;
 const updateMsg=t=>$('updateMessage').textContent=t;
@@ -650,5 +1091,968 @@ if (fullDesktopUpdates) {
   if (session.desktopUpdate) renderRelease(session.desktopUpdate);
   renderDesktopUpdateResult(session.desktopUpdateResult);
 }
+
+const privacyMetrics = [
+  ['days', '记录天数'], ['habits', '习惯'], ['checkIns', '习惯打卡'],
+  ['bodyRecords', '身体记录'], ['rests', '休息次数'],
+];
+const backupReasons = {
+  auto: '自动备份', manual: '手动备份', 'before-restore': '恢复前备份',
+  'before-import': '导入前备份', migration: '迁移前备份', upgrade: '升级前备份', legacy: '历史备份',
+};
+const privacyNumberFormat = new Intl.NumberFormat('zh-CN', {maximumFractionDigits: 1});
+const privacyDateFormat = new Intl.DateTimeFormat('zh-CN', {dateStyle: 'medium', timeStyle: 'short', hour12: false});
+const privacyRestoreKey = 'slowly-restore-complete';
+let privacyBusy = false, restorePreview = null, privacyNotice = '';
+
+function privacySize(bytes) {
+  if (!Number.isFinite(bytes) || bytes < 0) return '—';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let index = 0;
+  while (bytes >= 1024 && index < units.length - 1) {
+    bytes /= 1024;
+    index += 1;
+  }
+  return privacyNumberFormat.format(bytes) + ' ' + units[index];
+}
+function privacyDate(value) {
+  const date = value ? new Date(value) : null;
+  return date && Number.isFinite(date.getTime()) ? privacyDateFormat.format(date) : '时间未知';
+}
+function backupReason(reason) {
+  return Object.hasOwn(backupReasons, reason) ? backupReasons[reason] : '历史备份';
+}
+function renderPrivacyMetrics(target, stats) {
+  $(target).replaceChildren(...privacyMetrics.map(([key, label]) => {
+    const item = node('div');
+    const count = stats?.[key];
+    item.append(node('dt', label), node('dd', Number.isFinite(count) ? privacyNumberFormat.format(count) : '—'));
+    return item;
+  }));
+}
+function renderPrivacyInfo(info) {
+  $('privacyStorage').textContent = '本机 SQLite · 架构版本 ' + info.schemaVersion + ' · ' + privacySize(info.bytes);
+  renderPrivacyMetrics('privacyStats', info.stats);
+  const migration = info.migration?.message || '';
+  const extra = info.migration?.unknownFields || 0;
+  $('privacyMigration').textContent = migration + (extra > 0 ? ' 已保留 ' + extra + ' 项额外字段。' : '');
+  $('privacyMigration').hidden = !migration;
+  $('privacyBackupWarning').textContent = info.backupWarning || '';
+  $('privacyBackupWarning').hidden = !info.backupWarning;
+  const latest = info.latestBackup;
+  $('privacyLatest').textContent = '最近备份 ' + (latest ? privacyDate(latest.createdAt) : '尚无');
+  $('privacyAutoEnabled').checked = info.automatic.enabled;
+  $('privacyAutoDays').value = info.automatic.intervalDays;
+  $('privacyBackupEmpty').hidden = Boolean(info.backups.length);
+  $('privacyBackupEmpty').textContent = '尚无可恢复的备份。';
+  $('privacyBackups').replaceChildren(...info.backups.map(backup => {
+    const date = privacyDate(backup.createdAt);
+    const reason = backupReason(backup.reason);
+    const row = node('li'), details = node('div');
+    const time = node('time', date);
+    time.dateTime = backup.createdAt || '';
+    const format = backup.format === 'sqlite' ? 'SQLite' : 'JSON';
+    details.append(time, node('div', [reason, format, privacySize(backup.bytes)].join(' · '), 'muted'));
+    const restore = btn('预检恢复', () => preparePrivacyRestore(() => updateApi('/api/data/restore-preview', {id: backup.id})));
+    restore.className = 'privacy-action';
+    restore.disabled = privacyBusy;
+    restore.setAttribute('aria-label', '预检恢复 ' + date + ' ' + reason);
+    row.append(details, restore);
+    return row;
+  }));
+}
+async function privacyTask(progress, action, status = 'privacyStatus') {
+  if (privacyBusy) return;
+  privacyBusy = true;
+  const output = $(status);
+  const lock = disabled => document.querySelectorAll('.privacy-action').forEach(control => control.disabled = disabled);
+  output.classList.remove('danger-text');
+  output.textContent = progress;
+  lock(true);
+  try {
+    output.textContent = (await action()) || '';
+  } catch (error) {
+    output.classList.add('danger-text');
+    output.textContent = error.message || '操作失败，请稍后重试。';
+  } finally {
+    privacyBusy = false;
+    lock(false);
+  }
+}
+function refreshPrivacy() {
+  return privacyTask('正在读取本地数据状态…', async () => {
+    renderPrivacyInfo(await updateApi('/api/data/info'));
+    const notice = privacyNotice;
+    privacyNotice = '';
+    return notice;
+  });
+}
+function preparePrivacyRestore(preview) {
+  return privacyTask('正在进行恢复预检…', async () => {
+    if (saveFailed) throw Error('当前有未保存的内容。请先到「历史与备份」导出记录。');
+    restorePreview = await preview();
+    const {createdAt, reason, stats, message} = restorePreview;
+    const imported = restorePreview.id === 'portable-json';
+    $('privacyRestoreHeading').textContent = imported ? '导入这份 JSON？' : '恢复这份备份？';
+    $('privacyRestoreSource').textContent = imported ? '完整 JSON 导出文件' : privacyDate(createdAt) + ' · ' + backupReason(reason);
+    $('privacyRestoreMessage').textContent = message || '确认后将替换当前记录，应用会先备份当前数据。';
+    $('privacyRestoreStatus').textContent = '';
+    renderPrivacyMetrics('privacyRestoreStats', stats);
+    $('privacyRestoreDialog').showModal();
+    requestAnimationFrame(() => $('privacyRestoreCancel').focus());
+  });
+}
+if (privacyEnabled) {
+  $('privacyAutoForm').onsubmit = event => {
+    event.preventDefault();
+    return privacyTask('正在保存设置…', async () => {
+      const enabled = $('privacyAutoEnabled').checked;
+      const intervalDays = $('privacyAutoDays').valueAsNumber;
+      renderPrivacyInfo(await updateApi('/api/data/config', {enabled, intervalDays}));
+      return '自动备份设置已保存。';
+    });
+  };
+  $('privacyBackup').onclick = () => privacyTask('正在备份数据…', async () => {
+    renderPrivacyInfo(await updateApi('/api/data/backup'));
+    return '备份已保存到本机。';
+  });
+  $('privacyExport').onclick = () => privacyTask('正在准备导出…', async () => {
+    const result = await updateApi('/api/data/export');
+    download(result.filename, JSON.stringify(result.record, null, 2), 'application/json');
+    return '已发起 JSON 文件下载。';
+  });
+  $('privacyImport').onclick = () => $('privacyImportFile').click();
+  $('privacyImportFile').onchange = event => {
+    const file = event.target.files[0];
+    event.target.value = '';
+    if (file) return preparePrivacyRestore(async () => updateApi('/api/data/import-preview', {json: await file.text()}));
+  };
+  $('privacyFolder').onclick = () => privacyTask('正在打开数据目录…', async () => {
+    const bridge = window.pywebview?.api;
+    if (!bridge?.open_data_folder || (await bridge.open_data_folder()) === false) {
+      throw Error('无法打开数据目录，请从桌面版主工作台重试。');
+    }
+  });
+  $('privacyCheck').onclick = () => privacyTask('正在检查数据完整性…', async () => {
+    const {ok, message} = await updateApi('/api/data/check');
+    if (!ok) throw Error(message || '数据完整性检查未通过。');
+    return message || '数据完整性检查通过。';
+  });
+  const dialog = $('privacyRestoreDialog');
+  $('privacyRestoreCancel').onclick = () => dialog.close();
+  dialog.oncancel = event => { if (privacyBusy) event.preventDefault(); };
+  dialog.onclose = () => { restorePreview = null; };
+  $('privacyRestoreConfirm').onclick = () => privacyTask('正在恢复数据…', async () => {
+    if (saveFailed) throw Error('当前有未保存的内容。请先取消恢复并导出记录。');
+    if (!restorePreview?.token) throw Error('请重新预检这份备份。');
+    const {id, token} = restorePreview;
+    const {ok, message} = await updateApi('/api/data/restore', {id, token});
+    if (!ok) throw Error(message || '恢复失败，请稍后重试。');
+    try { sessionStorage.setItem(privacyRestoreKey, id === 'portable-json' ? 'imported' : 'restored'); } catch {}
+    location.reload();
+  }, 'privacyRestoreStatus');
+  try {
+    const outcome = sessionStorage.getItem(privacyRestoreKey);
+    if (outcome) {
+      sessionStorage.removeItem(privacyRestoreKey);
+      privacyNotice = outcome === 'imported' ? '已导入完整 JSON，工作台已显示导入后的记录。'
+        : '已恢复备份，工作台已显示恢复后的记录。';
+      showPage('privacy');
+    }
+  } catch {}
+}
 window.addEventListener('beforeunload',e=>{if(saveFailed){e.preventDefault();e.returnValue=''}});
+
+if (session?.moodJournal === true) {
+  const feelings = [
+    ['😞', '很低落'], ['🙁', '有点低落'], ['😐', '平静'], ['🙂', '不错'], ['😄', '很开心'],
+  ];
+  const panels = [...$('page-mood').querySelectorAll('[data-mood-panel]')];
+  const viewButtons = [...$('page-mood').querySelectorAll('[data-mood-view]')];
+  const moodForm = $('moodForm');
+  const detail = $('moodDetail');
+  let journal = null;
+  let view = 'record';
+  let covered = false;
+  let editor = null;
+  let detailEntry = null;
+  let month = localDay().slice(0, 7) + '-01';
+  let calendarDay = '';
+  let displayedHabitOptions = '';
+  let displayedHabitId;
+  const moodFormats = ['bold', 'italic', 'underline', 'strike', 'size', 'color', 'background', 'align', 'indent', 'header', 'blockquote', 'list'];
+  let bodyEditor = null;
+  let detailBodyEditor = null;
+  let bodySaveTimer;
+  let bodyComposing = false;
+  let requestedDiaryKey;
+
+  function moodBodyDelta(delta) {
+    if (!delta?.ops?.some(op => op.attributes && Object.keys(op.attributes).length)) return null;
+    return {ops: delta.ops.map(op => {
+      const attributes = Object.fromEntries(moodFormats.filter(key => Object.prototype.hasOwnProperty.call(op.attributes || {}, key))
+        .map(key => [key, op.attributes[key]]));
+      return Object.keys(attributes).length ? {insert: op.insert, attributes} : {insert: op.insert};
+    })};
+  }
+
+  function setDiaryText(target, fields) {
+    if (fields.bodyDelta?.ops?.length && fields.bodyDelta.ops.every(op => typeof op.insert === 'string')) {
+      target.setContents(fields.bodyDelta, 'silent');
+    } else {
+      target.setText(fields.body.replace(/\r\n?/g, '\n') + '\n', 'silent');
+    }
+  }
+
+  function syncBodyEditor() {
+    $('moodBody').value = bodyEditor.getText().slice(0, -1);
+  }
+
+  function setupBodyEditor() {
+    if (typeof window.Quill !== 'function') return;
+    bodyEditor = new window.Quill($('moodRichBody'), {
+      theme: 'snow', formats: moodFormats, placeholder: $('moodBody').placeholder,
+      modules: {toolbar: $('moodToolbar'), history: {userOnly: true}, uploader: false},
+    });
+    bodyEditor.root.setAttribute('role', 'textbox');
+    bodyEditor.root.setAttribute('aria-multiline', 'true');
+    bodyEditor.root.setAttribute('aria-labelledby', 'moodBodyLabel');
+    $('moodBody').hidden = true;
+    $('moodRichWrap').hidden = false;
+    const scheduleBodySave = () => {
+      clearTimeout(bodySaveTimer);
+      bodySaveTimer = setTimeout(persistDraft, 300);
+    };
+    bodyEditor.root.addEventListener('compositionstart', () => {
+      bodyComposing = true;
+      clearTimeout(bodySaveTimer);
+    });
+    bodyEditor.root.addEventListener('compositionend', () => {
+      bodyComposing = false;
+      scheduleBodySave();
+    });
+    bodyEditor.on('text-change', () => {
+      syncBodyEditor();
+      if (!bodyComposing) scheduleBodySave();
+    });
+    // Import plain clipboard text without constructing HTML or loading embedded resources.
+    bodyEditor.root.addEventListener('paste', event => {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const text = event.clipboardData?.getData('text/plain')?.replace(/\r\n?/g, '\n');
+      const selection = bodyEditor.getSelection();
+      if (!selection || !text) return;
+      const Delta = window.Quill.import('delta');
+      const change = new Delta().retain(selection.index).delete(selection.length).insert(text);
+      bodyEditor.updateContents(change, 'user');
+      bodyEditor.setSelection(selection.index + text.length, 0, 'silent');
+    }, true);
+    bodyEditor.root.addEventListener('drop', event => event.preventDefault());
+    $('moodToolbar').querySelector('[data-mood-edit=undo]').onclick = () => bodyEditor.history.undo();
+    $('moodToolbar').querySelector('[data-mood-edit=redo]').onclick = () => bodyEditor.history.redo();
+    $('moodToolbar').querySelector('[data-mood-edit=divider]').onclick = () => {
+      const index = bodyEditor.getSelection(true)?.index ?? bodyEditor.getLength() - 1;
+      const divider = '\n────────\n';
+      bodyEditor.insertText(index, divider, 'user');
+      bodyEditor.setSelection(index + divider.length, 0, 'silent');
+    };
+  }
+
+  function localMinute(source = new Date()) {
+    return localDay(source) + 'T' + String(source.getHours()).padStart(2, '0') + ':' + String(source.getMinutes()).padStart(2, '0');
+  }
+
+  function blankEditor(recordedAt = localMinute()) {
+    return {mood: null, energy: null, title: '', body: '', ...(bodyEditor ? {bodyDelta: null} : {}), tagIds: [], recordedAt};
+  }
+
+  function editorFields(entry) {
+    const {mood, energy, title, body, bodyDelta, tagIds, recordedAt} = entry;
+    return {mood, energy, title, body: bodyEditor ? body.replace(/\r\n?/g, '\n') : body,
+      ...(bodyEditor ? {bodyDelta: moodBodyDelta(bodyDelta)} : {}), tagIds: [...tagIds], recordedAt};
+  }
+
+  function formFields() {
+    return {
+      mood: editor.mood,
+      energy: $('moodEnergy').value === '' ? null : Number($('moodEnergy').value),
+      title: $('moodTitle').value,
+      body: $('moodBody').value,
+      ...(bodyEditor ? {bodyDelta: moodBodyDelta(bodyEditor.getContents())} : {}),
+      tagIds: [...editor.tagIds],
+      recordedAt: $('moodRecordedAt').value,
+    };
+  }
+
+  function showFullEditor(full) {
+    $('moodLongFields').hidden = !full;
+    $('moodBody').dataset.expanded = String(full);
+    $('moodRichWrap').dataset.expanded = String(full);
+    $('moodToolbar').hidden = !full || !bodyEditor;
+    $('moodBodyLabel').textContent = full ? '正文（选填）' : '此刻想写下的话（选填）';
+    $('moodExpand').textContent = full ? '收起详细字段' : '写完整日记';
+    $('moodExpand').setAttribute('aria-expanded', String(full));
+  }
+
+  function refreshChoiceButtons() {
+    for (const button of $('moodOptions').children) {
+      button.setAttribute('aria-pressed', String(editor?.mood === Number(button.dataset.score)));
+    }
+    for (const button of $('moodTags').children) {
+      button.setAttribute('aria-pressed', String(Boolean(editor?.tagIds.has(button.dataset.tag))));
+    }
+  }
+
+  function openEditor(entry = null, reuseDraft = true) {
+    clearTimeout(bodySaveTimer);
+    const base = entry ? editorFields(entry) : blankEditor();
+    const key = entry?.id || 'new';
+    const draft = reuseDraft && journal?.drafts?.[key] ? editorFields(journal.drafts[key]) : null;
+    const fields = draft || base;
+    editor = {
+      key, entry, mood: fields.mood, tagIds: new Set(fields.tagIds),
+      baseline: JSON.stringify(base),
+      persisted: JSON.stringify(draft || null),
+      draftToken: journal?.draftTokens?.[key] ?? null,
+      automaticTime: !entry && !draft,
+      requestId: typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : undefined,
+    };
+    $('moodTitle').value = fields.title;
+    $('moodBody').value = fields.body;
+    if (bodyEditor) {
+      setDiaryText(bodyEditor, fields);
+      bodyEditor.history.clear();
+      syncBodyEditor();
+    }
+    $('moodRecordedAt').value = fields.recordedAt;
+    $('moodEnergy').value = fields.energy ?? '';
+    $('moodEditorTitle').textContent = entry ? '编辑日记' : '此刻的心情';
+    $('moodSave').textContent = entry ? '保存修改' : '保存记录';
+    $('moodDiscard').textContent = entry ? (draft ? '丢弃修改' : '结束编辑') : '丢弃草稿';
+    $('moodDiscard').hidden = !entry && !draft;
+    $('moodFormStatus').textContent = draft ? '已恢复本机草稿。' : '';
+    $('moodReloadDraft').hidden = true;
+    refreshChoiceButtons();
+    showFullEditor(Boolean(entry || draft));
+  }
+
+  function persistDraft() {
+    clearTimeout(bodySaveTimer);
+    if (!journal || !editor) return true;
+    if (bodyComposing) return false;
+    const fields = formFields();
+    if (editor.automaticTime && JSON.stringify(fields) !== editor.baseline) {
+      editor.automaticTime = false;
+      const baseline = JSON.parse(editor.baseline);
+      if (fields.recordedAt === baseline.recordedAt) {
+        fields.recordedAt = $('moodRecordedAt').value = localMinute();
+        baseline.recordedAt = fields.recordedAt;
+        editor.baseline = JSON.stringify(baseline);
+      }
+    }
+    const draft = JSON.stringify(fields) === editor.baseline ? null : fields;
+    const fingerprint = JSON.stringify(draft);
+    if (fingerprint === editor.persisted) return true;
+    try {
+      const result = localApi('/api/mood/draft', {id: editor.key, version: editor.entry?.version ?? null,
+        expectedDraftToken: editor.draftToken, draft});
+      editor.draftToken = result.draftToken ?? null;
+      editor.persisted = fingerprint;
+      journal.draftTokens ||= {};
+      journal.draftTokens[editor.key] = editor.draftToken;
+      if (draft) journal.drafts[editor.key] = result.draft || draft;
+      else delete journal.drafts[editor.key];
+      $('moodDiscard').hidden = !editor.entry && !draft;
+      $('moodDiscard').textContent = editor.entry ? (draft ? '丢弃修改' : '结束编辑') : '丢弃草稿';
+      $('moodFormStatus').textContent = draft ? '草稿已保存到本机。' : '';
+      return true;
+    } catch (error) {
+      $('moodFormStatus').textContent = '暂时无法保存草稿。' + error.message;
+      tryReadJournal();
+      return false;
+    }
+  }
+
+  function tagName(id) {
+    return journal?.tags.find(tag => tag.id === id)?.name || '';
+  }
+
+  function habitOptions() {
+    const picker = $('moodHabitSelect');
+    const items = journal.habitOptions;
+    const optionsKey = JSON.stringify(items);
+    const configuredId = journal.settings.habitId || '';
+    if (optionsKey === displayedHabitOptions && configuredId === displayedHabitId) return;
+    const preferred = configuredId === displayedHabitId ? picker.value : configuredId;
+    const descriptions = new Map([['check', '自动勾选'], ['count', '计 1 次'], ['time', '手动填写时长'], ['number', '手动填写数值']]);
+    picker.replaceChildren(new Option('关闭联动', ''), ...items.map(habit => {
+      let note = descriptions.get(habit.type) || '手动填写';
+      if (habit.id === 'h1') note = '由计时器记录';
+      else if (habit.type === 'count' && !habit.mode) note = '检查次数目标';
+      const option = new Option(`${habit.name}（${note}）`, habit.id);
+      option.disabled = !habit.mode;
+      return option;
+    }));
+    picker.value = items.some(habit => habit.id === preferred && habit.mode) ? preferred : '';
+    displayedHabitOptions = optionsKey;
+    displayedHabitId = configuredId;
+  }
+
+  function refreshTags() {
+    const filter = $('moodFilterTag');
+    const selection = filter.value;
+    const tags = journal.tags;
+    filter.replaceChildren(new Option('全部标签', ''), ...tags.map(tag => new Option(tag.name, tag.id)));
+    if (tags.some(tag => tag.id === selection)) filter.value = selection;
+    const manager = $('moodTagExisting');
+    const customSelection = manager.value;
+    const custom = tags.filter(tag => !tag.preset);
+    manager.replaceChildren(new Option('新增标签', ''), ...custom.map(tag => new Option(tag.name, tag.id)));
+    if (custom.some(tag => tag.id === customSelection)) manager.value = customSelection;
+    $('moodTags').replaceChildren(...tags.map(tag => {
+      const button = btn(tag.name, () => {
+        if (!editor || covered) return;
+        if (!editor.tagIds.delete(tag.id)) editor.tagIds.add(tag.id);
+        refreshChoiceButtons();
+        persistDraft();
+      });
+      button.dataset.tag = tag.id;
+      return button;
+    }));
+    refreshChoiceButtons();
+  }
+
+  function entryName(entry) {
+    return entry.title || (entry.body.trim() ? '日记' : feelings[entry.mood - 1]?.[1] || '心情记录');
+  }
+
+  function renderEntryList(target, entries, shortTime = false) {
+    if (!entries.length) {
+      target.replaceChildren(node('li', '这个范围内还没有记录。', 'mood-subtle'));
+      return;
+    }
+    target.replaceChildren(...entries.map(entry => {
+      const item = node('li');
+      const open = btn('', () => showEntry(entry));
+      const feeling = feelings[entry.mood - 1];
+      const icon = node('span', feeling?.[0] || '·', 'mood-list-icon');
+      icon.setAttribute('aria-hidden', 'true');
+      const duration = node('time', (shortTime ? '' : entry.recordedAt.slice(0, 10) + ' ') + entry.recordedAt.slice(11));
+      duration.dateTime = entry.recordedAt;
+      if (feeling) open.setAttribute('aria-label', `${entryName(entry)} · ${feeling[1]} · ${duration.textContent}`);
+      open.append(icon, node('span', entryName(entry), 'mood-list-title'), duration);
+      item.append(open);
+      return item;
+    }));
+  }
+
+  function showEntry(entry) {
+    detailEntry = entry;
+    $('moodDetailTitle').textContent = entryName(entry);
+    $('moodDetailMeta').textContent = [
+      entry.recordedAt.replace('T', ' '), feelings[entry.mood - 1]?.[1],
+      entry.energy == null ? '' : '精力 ' + entry.energy + '/10',
+      ...entry.tagIds.map(tagName).filter(Boolean),
+    ].filter(Boolean).join(' · ');
+    const rich = entry.bodyDelta && typeof window.Quill === 'function';
+    $('moodDetailBody').hidden = Boolean(rich);
+    $('moodDetailBody').textContent = rich ? '' : entry.body || '这条记录没有正文。';
+    $('moodDetailRich').hidden = !rich;
+    if (rich) {
+      detailBodyEditor ||= new window.Quill($('moodDetailRichBody'), {
+        formats: moodFormats, readOnly: true, modules: {toolbar: false, uploader: false},
+      });
+      setDiaryText(detailBodyEditor, entry);
+    }
+    resetDelete();
+    detail.showModal();
+  }
+
+  function resetDelete() {
+    $('moodDetailDelete').textContent = '删除';
+    $('moodDetailCancel').hidden = true;
+    $('moodDetailStatus').textContent = '';
+  }
+
+  function readJournal() {
+    const latest = localApi('/api/mood/list', {});
+    latest.entries.sort((a, b) => b.recordedAt.localeCompare(a.recordedAt) || b.createdAt.localeCompare(a.createdAt));
+    const tagsChanged = !journal || JSON.stringify(latest.tags) !== JSON.stringify(journal.tags);
+    journal = latest;
+    if (tagsChanged) refreshTags();
+    if (!editor) openEditor();
+    else {
+      const remoteEntry = latest.entries.find(entry => entry.id === editor.key);
+      const remoteToken = latest.draftTokens?.[editor.key] ?? null;
+      if (remoteToken !== editor.draftToken || remoteEntry?.version !== editor.entry?.version) {
+        if (hasUnstoredDiaryEdits()) {
+          $('moodReloadDraft').hidden = false;
+          $('moodFormStatus').textContent = '另一窗口已更新这篇日记。当前输入仍保留，可先复制再载入最新版本。';
+        } else {
+          const full = !$('moodLongFields').hidden;
+          openEditor(remoteEntry);
+          if (full) showFullEditor(true);
+        }
+      }
+    }
+    habitOptions();
+    renderVisible();
+  }
+
+  function tryReadJournal() {
+    try {
+      readJournal();
+      $('moodPageStatus').textContent = '';
+      return true;
+    } catch (error) {
+      $('moodPageStatus').textContent = '暂时无法读取心情日记。' + error.message;
+      return false;
+    }
+  }
+
+  function hasUnstoredDiaryEdits() {
+    return bodyComposing || JSON.stringify(formFields()) !== (editor.persisted === 'null' ? editor.baseline : editor.persisted);
+  }
+
+  function selectView(next) {
+    if (!persistDraft()) return;
+    view = next;
+    for (const button of viewButtons) button.setAttribute('aria-pressed', String(button.dataset.moodView === view));
+    renderVisible();
+  }
+
+  function renderVisible() {
+    for (const panel of panels) panel.hidden = covered || panel.dataset.moodPanel !== view;
+    $('moodPrivacy').hidden = !covered;
+    $('moodCover').hidden = covered;
+    $('moodOptions').closest('#page-mood').querySelector('.mood-views').hidden = covered;
+    if (!journal || covered) return;
+    if (view === 'history') {
+      renderCalendar();
+      renderHistoryList();
+    } else if (view === 'trend') {
+      renderMoodTrend();
+    } else {
+      const today = localDay();
+      renderEntryList($('moodTodayList'), journal.entries.filter(entry => entry.recordedAt.slice(0, 10) === today), true);
+    }
+  }
+
+  function changeMonth(offset) {
+    const first = new Date(month + 'T12:00:00');
+    first.setMonth(first.getMonth() + offset);
+    month = localDay(first);
+    renderCalendar();
+  }
+
+  function renderCalendar() {
+    const first = new Date(month + 'T12:00:00');
+    const firstWeekday = (first.getDay() + 6) % 7;
+    const last = new Date(first);
+    last.setMonth(last.getMonth() + 1, 0);
+    const dates = new Map();
+    for (const entry of journal.entries) {
+      const key = entry.recordedAt.slice(0, 10);
+      if (!key.startsWith(month.slice(0, 7))) continue;
+      const data = dates.get(key) || {count: 0, scores: []};
+      data.count++;
+      if (entry.mood !== null) data.scores.push(entry.mood);
+      dates.set(key, data);
+    }
+    const cells = ['一', '二', '三', '四', '五', '六', '日'].map(day => node('span', '周' + day));
+    for (let gap = 0; gap < firstWeekday; gap++) cells.push(node('span', '', 'mood-calendar-empty'));
+    for (let number = 1; number <= last.getDate(); number++) {
+      const date = month.slice(0, 8) + String(number).padStart(2, '0');
+      const total = dates.get(date)?.count || 0;
+      const scores = dates.get(date)?.scores || [];
+      const mean = scores.length ? scores.reduce((sum, score) => sum + score, 0) / scores.length : null;
+      const button = btn(String(number), () => {
+        calendarDay = date;
+        clearHistoryFilters();
+        $('moodFilterStart').value = $('moodFilterEnd').value = date;
+        renderCalendar();
+        renderHistoryList();
+        $('moodCalendar').querySelector(`[data-date="${date}"]`)?.focus();
+      });
+      button.dataset.date = date;
+      button.dataset.recorded = String(total > 0);
+      button.dataset.mood = mean === null ? '' : mean < 2.5 ? 'low' : mean >= 3.5 ? 'high' : 'middle';
+      button.disabled = date > localDay();
+      button.setAttribute('aria-pressed', String(calendarDay === date));
+      button.setAttribute('aria-label', `${date}，${total} 条记录`);
+      if (date === localDay()) button.setAttribute('aria-current', 'date');
+      if (total) button.append(node('small', total));
+      cells.push(button);
+    }
+    $('moodCalendar').replaceChildren(...cells);
+    $('moodMonth').textContent = month.slice(0, 4) + ' 年 ' + (first.getMonth() + 1) + ' 月';
+    $('moodMonthNext').disabled = month.slice(0, 7) >= localDay().slice(0, 7);
+  }
+
+  function clearHistoryFilters() {
+    for (const id of ['moodSearch','moodFilterStart','moodFilterEnd','moodFilterMood','moodFilterTag']) $(id).value = '';
+  }
+
+  function renderHistoryList() {
+    const key = $('moodSearch').value.trim().toLocaleLowerCase();
+    const since = $('moodFilterStart').value;
+    const until = $('moodFilterEnd').value;
+    const filter = $('moodFilterMood').value;
+    const tag = $('moodFilterTag').value;
+    $('moodBackdate').hidden = !calendarDay || calendarDay > localDay();
+    if (since && until && since > until) {
+      $('moodHistoryCount').textContent = '结束日期须在起始日期之后。';
+      $('moodHistoryList').replaceChildren();
+      return;
+    }
+    const found = journal.entries.filter(entry => {
+      const day = entry.recordedAt.slice(0, 10);
+      if ((since && day < since) || (until && day > until)) return false;
+      if (filter === 'none' ? entry.mood !== null : filter && entry.mood !== Number(filter)) return false;
+      if (tag && !entry.tagIds.includes(tag)) return false;
+      return !key || [entry.title, entry.body, ...entry.tagIds.map(tagName)].some(text => text.toLocaleLowerCase().includes(key));
+    });
+    $('moodHistoryCount').textContent = (calendarDay ? calendarDay + ' · ' : '') + found.length + ' 条记录';
+    renderEntryList($('moodHistoryList'), found, Boolean(calendarDay));
+  }
+
+  function svgElement(name, attrs, label = '') {
+    const element = document.createElementNS('http://www.w3.org/2000/svg', name);
+    for (const [attribute, value] of Object.entries(attrs)) element.setAttribute(attribute, value);
+    if (label) element.textContent = label;
+    return element;
+  }
+
+  function renderMoodChart(daily, start, end) {
+    const stage = $('moodTrendChart');
+    if (!daily.length) {
+      stage.replaceChildren(node('p', '这个范围内还没有心情评分。', 'mood-subtle'));
+      return;
+    }
+    const dayMs = 86400000;
+    const days = (Date.parse(end) - Date.parse(start)) / dayMs;
+    const left = 31, right = 486, top = 14, bottom = 126;
+    const x = date => days ? left + (right - left) * ((Date.parse(date) - Date.parse(start)) / dayMs) / days : (left + right) / 2;
+    const y = score => top + (5 - score) * (bottom - top) / 4;
+    const chart = svgElement('svg', {viewBox: '0 0 518 156', role: 'img', 'aria-label': '每日平均心情趋势，数值由 1 到 5；日期缺失处断开'});
+    for (let value = 1; value <= 5; value++) {
+      chart.append(svgElement('line', {x1: left, x2: right, y1: y(value), y2: y(value), stroke: '#d9e5db'}));
+      chart.append(svgElement('text', {x: 19, y: y(value) + 4, 'font-size': 10, fill: '#536858', 'text-anchor': 'middle'}, String(value)));
+    }
+    let previous = null;
+    for (const [date, avg] of daily) {
+      if (previous && dateShift(previous[0], 1) === date) {
+        chart.append(svgElement('line', {x1:x(previous[0]), y1:y(previous[1]), x2:x(date), y2:y(avg), stroke:'#486b55','stroke-width':2}));
+      }
+      const dot = svgElement('circle', {cx:x(date), cy:y(avg), r:3.5, fill:'#38664e'});
+      dot.append(svgElement('title', {}, `${date} · ${avg.toFixed(2)} 分`));
+      chart.append(dot);
+      previous = [date, avg];
+    }
+    for (const date of new Set([start, end])) {
+      chart.append(svgElement('text', {x:x(date), y:145, 'font-size':10, fill:'#536858', 'text-anchor':'middle'}, date.slice(5)));
+    }
+    stage.replaceChildren(chart);
+  }
+
+  function renderMoodTrend() {
+    const range = $('moodTrendRange').value;
+    const custom = range === 'custom';
+    $('moodTrendDates').hidden = !custom;
+    const end = custom ? $('moodTrendEnd').value : localDay();
+    const start = custom ? $('moodTrendStart').value : dateShift(end, 1 - Number(range));
+    const invalid = !start || !end || start > end;
+    const entries = invalid ? [] : journal.entries.filter(entry => {
+      const day = entry.recordedAt.slice(0, 10);
+      return day >= start && day <= end;
+    });
+    const tags = new Map();
+    const days = new Map();
+    const distribution = [0, 0, 0, 0, 0, 0];
+    for (const entry of entries) {
+      const date = entry.recordedAt.slice(0, 10);
+      const day = days.get(date) || {count:0, sum:0};
+      if (entry.mood !== null) {
+        day.count++;
+        day.sum += entry.mood;
+      }
+      days.set(date, day);
+      distribution[entry.mood ?? 0]++;
+      for (const id of new Set(entry.tagIds)) tags.set(id, (tags.get(id) || 0) + 1);
+    }
+    const daily = [...days].filter(([, stats]) => stats.count)
+      .sort(([a], [b]) => a.localeCompare(b)).map(([date, stats]) => [date, stats.sum / stats.count]);
+    $('moodTrendSummary').replaceChildren(...[
+      ['记录次数', entries.length + ' 次'], ['有记录的天数', days.size + ' 天'], ['有评分的天数', daily.length + ' 天'],
+    ].map(([label, value]) => {
+      const metric = node('div');
+      metric.append(node('dt', label), node('dd', invalid ? '—' : value));
+      return metric;
+    }));
+    renderMoodChart(daily, start, end);
+    if (invalid) $('moodTrendChart').replaceChildren(node('p', '请选择有效的起始日期和结束日期。', 'mood-subtle'));
+    $('moodTrendDailyPanel').hidden = !daily.length;
+    $('moodTrendDaily').replaceChildren(...daily.map(([date, avg]) => node('li', `${date}：${avg.toFixed(2)} 分`)));
+    $('moodDistribution').replaceChildren(...[...feelings.map(([, label], index) => [label, distribution[index + 1]]), ['未选心情', distribution[0]]].map(([label, number]) => {
+      const row = node('li');
+      const meter = node('meter');
+      meter.min = 0;
+      meter.max = Math.max(1, entries.length);
+      meter.value = number;
+      meter.setAttribute('aria-hidden', 'true');
+      row.append(node('span', `${label} · ${number} 条`), meter);
+      return row;
+    }));
+    const common = [...tags].map(([id, count]) => [tagName(id), count]).filter(([name]) => name)
+      .sort(([a, ac], [b, bc]) => bc - ac || a.localeCompare(b, 'zh-CN')).slice(0, 8);
+    $('moodPopularTags').replaceChildren(...(common.length ? common.map(([name, count]) => node('li', name + ' · ' + count + ' 条'))
+      : [node('li', '这个范围内没有标签。', 'mood-subtle')]));
+  }
+
+  setupBodyEditor();
+  $('moodOptions').replaceChildren(...feelings.map(([icon, label], index) => {
+    const score = index + 1;
+    const button = btn('', () => {
+      if (!editor || covered) return;
+      editor.mood = editor.mood === score ? null : score;
+      refreshChoiceButtons();
+      persistDraft();
+    });
+    const face = node('span', icon, 'mood-option-icon');
+    face.setAttribute('aria-hidden', 'true');
+    button.append(face, node('span', label));
+    button.dataset.score = score;
+    button.setAttribute('aria-pressed', 'false');
+    $('moodFilterMood').add(new Option(label, score));
+    return button;
+  }));
+  for (let energy = 0; energy <= 10; energy++) {
+    $('moodEnergy').add(new Option(energy === 0 ? '0 · 很疲惫' : energy === 10 ? '10 · 精力充沛' : energy, energy));
+  }
+  for (const id of ['moodTitle', 'moodRecordedAt', 'moodEnergy']) {
+    $(id).addEventListener('input', persistDraft);
+    $(id).addEventListener('change', persistDraft);
+  }
+  $('moodBody').addEventListener('input', () => {
+    if (bodyEditor && bodyEditor.getText().slice(0, -1) !== $('moodBody').value) {
+      setDiaryText(bodyEditor, {body: $('moodBody').value});
+      syncBodyEditor();
+    }
+    persistDraft();
+  });
+  $('moodExpand').onclick = () => showFullEditor($('moodLongFields').hidden);
+  $('moodReloadDraft').onclick = () => {
+    if (!editor || !confirm('载入最新版本会清除当前尚未保存的输入。要继续吗？')) return;
+    const key = editor.key;
+    if (!tryReadJournal()) return;
+    openEditor(journal.entries.find(entry => entry.id === key));
+    showFullEditor(true);
+  };
+  $('moodDiscard').onclick = () => {
+    if (!editor) return;
+    const before = formFields();
+    const hadChanges = editor.persisted !== 'null' || JSON.stringify(before) !== editor.baseline;
+    if (hadChanges && !confirm('要丢弃当前草稿吗？')) return;
+    try {
+      if (editor.persisted !== 'null') {
+        const result = localApi('/api/mood/draft', {id: editor.key, version: editor.entry?.version ?? null,
+          expectedDraftToken: editor.draftToken, draft: null});
+        journal.draftTokens ||= {};
+        journal.draftTokens[editor.key] = result.draftToken ?? null;
+      }
+      delete journal.drafts[editor.key];
+      openEditor();
+      $('moodFormStatus').textContent = hadChanges ? '已丢弃草稿。' : '';
+    } catch (error) {
+      $('moodFormStatus').textContent = error.message;
+    }
+  };
+  moodForm.onsubmit = event => {
+    event.preventDefault();
+    if (!editor || covered || bodyComposing) return;
+    const fields = formFields();
+    if (fields.mood === null && fields.energy === null && !fields.title.trim() && !fields.body.trim() && !fields.tagIds.length) {
+      $('moodFormStatus').textContent = '选一个心情、标签或精力，或者写下一点内容。';
+      return;
+    }
+    if (!fields.recordedAt || fields.recordedAt.slice(0, 10) > localDay()) {
+      showFullEditor(true);
+      $('moodRecordedAt').focus();
+      $('moodFormStatus').textContent = '请选择今天或更早的日期，并填好时间。';
+      return;
+    }
+    try {
+      const {entry, key, requestId, draftToken} = editor;
+      const payload = entry ? {...fields, id: entry.id, version: entry.version, expectedDraftToken: draftToken}
+        : {...fields, requestId, expectedDraftToken: draftToken};
+      const result = localApi('/api/mood/save', payload);
+      delete journal.drafts[key];
+      openEditor();
+      tryReadJournal();
+      $('moodFormStatus').textContent = result.habitCredited ? '已保存日记，并为关联习惯打卡一次。' : '已保存到本机。';
+    } catch (error) {
+      $('moodFormStatus').textContent = error.message;
+      tryReadJournal();
+    }
+  };
+  $('moodTagExisting').onchange = event => {
+    $('moodTagName').value = tagName(event.target.value);
+    $('moodTagSave').textContent = event.target.value ? '改名' : '添加';
+    $('moodTagStatus').textContent = '';
+  };
+  $('moodTagForm').onsubmit = event => {
+    event.preventDefault();
+    if (!journal) return;
+    const id = $('moodTagExisting').value;
+    const name = $('moodTagName').value.trim();
+    try {
+      const {tag} = localApi('/api/mood/tag', id ? {id, name} : {name});
+      tryReadJournal();
+      $('moodTagName').value = id ? tag.name : '';
+      $('moodTagStatus').textContent = id ? '已修改标签名称。' : '已添加标签，可在左侧选择。';
+    } catch (error) {
+      $('moodTagStatus').textContent = error.message;
+    }
+  };
+  $('moodHabitForm').onsubmit = event => {
+    event.preventDefault();
+    if (!journal) return;
+    try {
+      const habitId = $('moodHabitSelect').value || null;
+      localApi('/api/mood/config', {habitId});
+      tryReadJournal();
+      $('moodHabitStatus').textContent = habitId ? '已开启日记打卡联动。' : '已关闭联动。';
+    } catch (error) {
+      $('moodHabitStatus').textContent = error.message;
+    }
+  };
+
+  $('moodDetailClose').onclick = () => detail.close();
+  detail.onclose = () => {
+    detailEntry = null;
+    $('moodDetailTitle').textContent = '';
+    $('moodDetailBody').textContent = '';
+    detailBodyEditor?.setText('', 'silent');
+    $('moodDetailMeta').textContent = '';
+  };
+  $('moodDetailEdit').onclick = () => {
+    if (!detailEntry || !persistDraft()) return;
+    openEditor(detailEntry);
+    detail.close();
+    selectView('record');
+    $('moodTitle').focus();
+  };
+  $('moodDetailCancel').onclick = resetDelete;
+  $('moodDetailDelete').onclick = () => {
+    if (!detailEntry) return;
+    if ($('moodDetailCancel').hidden) {
+      $('moodDetailDelete').textContent = '确认删除';
+      $('moodDetailCancel').hidden = false;
+      $('moodDetailStatus').textContent = '此操作会删除这条日记。已有打卡保持保留。';
+      return;
+    }
+    try {
+      localApi('/api/mood/delete', {id: detailEntry.id, version: detailEntry.version});
+      if (editor.key === detailEntry.id) {
+        delete journal.drafts[editor.key];
+        openEditor();
+      }
+      detail.close();
+      tryReadJournal();
+      $('moodPageStatus').textContent = '已删除这条日记。';
+    } catch (error) {
+      $('moodDetailStatus').textContent = error.message;
+    }
+  };
+  $('moodSeeCalendar').onclick = () => selectView('history');
+  $('moodMonthPrev').onclick = () => changeMonth(-1);
+  $('moodMonthNext').onclick = () => changeMonth(1);
+  $('moodMonthToday').onclick = () => {
+    month = localDay().slice(0, 7) + '-01';
+    renderCalendar();
+  };
+  $('moodHistoryClear').onclick = () => {
+    calendarDay = '';
+    clearHistoryFilters();
+    renderCalendar();
+    renderHistoryList();
+  };
+  for (const id of ['moodSearch','moodFilterStart','moodFilterEnd','moodFilterMood','moodFilterTag']) {
+    $(id).oninput = () => {
+      if (!journal) return;
+      if (id === 'moodFilterStart' || id === 'moodFilterEnd') {
+        const day = $('moodFilterStart').value;
+        calendarDay = day === $('moodFilterEnd').value ? day : '';
+        renderCalendar();
+      }
+      renderHistoryList();
+    };
+  }
+  $('moodBackdate').onclick = () => {
+    if (!calendarDay || !persistDraft()) return;
+    openEditor();
+    $('moodRecordedAt').value = calendarDay + 'T' + localMinute().slice(11);
+    persistDraft();
+    selectView('record');
+    showFullEditor(true);
+    $('moodTitle').focus();
+  };
+  $('moodTrendEnd').value = localDay();
+  $('moodTrendStart').value = dateShift(localDay(), -6);
+  for (const id of ['moodTrendRange', 'moodTrendStart', 'moodTrendEnd']) {
+    $(id).oninput = () => { if (journal) renderMoodTrend(); };
+  }
+  for (const button of viewButtons) button.onclick = () => selectView(button.dataset.moodView);
+
+  $('moodCover').onclick = () => {
+    persistDraft();
+    if (detail.open) detail.close();
+    covered = true;
+    renderVisible();
+    $('moodReveal').focus();
+  };
+  $('moodReveal').onclick = () => {
+    covered = false;
+    if (requestedDiaryKey === undefined) {
+      tryReadJournal();
+      $('moodCover').focus();
+    } else openRequestedDiary();
+  };
+  window.refreshVisibleMood = () => {
+    if (selectedPage === 'mood' && !covered) tryReadJournal();
+  };
+  window.flushMoodDraft = persistDraft;
+  function openRequestedDiary() {
+    if (!tryReadJournal()) return;
+    const key = requestedDiaryKey;
+    requestedDiaryKey = undefined;
+    const entry = key === 'new' ? null : journal.entries.find(row => row.id === key);
+    if (key !== 'new' && !entry) {
+      $('moodPageStatus').textContent = '未找到这篇日记。';
+      return;
+    }
+    if (!persistDraft()) return;
+    openEditor(entry);
+    selectView('record');
+    showFullEditor(true);
+    (bodyEditor?.root || $('moodBody')).focus();
+  }
+
+  window.openMoodJournal = (key = 'new') => {
+    if (key !== 'new' && !/^[a-f0-9]{32}$/.test(key)) return;
+    requestedDiaryKey = key;
+    showPage('mood');
+    if (!covered) openRequestedDiary();
+  };
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') persistDraft();
+  });
+  window.addEventListener('beforeunload', event => {
+    if (persistDraft()) return;
+    event.preventDefault();
+    event.returnValue = '';
+  });
+  const moodRoute = /^#mood(?:\/([a-f0-9]{32}))?$/.exec(location.hash);
+  if (moodRoute) window.openMoodJournal(moodRoute[1]);
+}
 </script></body></html>

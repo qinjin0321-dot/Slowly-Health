@@ -50,6 +50,7 @@
   .summary { justify-content: space-between; }
   .summary strong { font-size: 14px; color: var(--accent); }
   .summary span, #next { color: var(--muted); font-size: 12px; }
+  .daily-counts { display: grid; line-height: 1.3; margin: 0 4px 0 auto; font-variant-numeric: tabular-nums; }
   progress {
     display: block; width: 100%; height: 6px; margin: 7px 0;
     border: 0; border-radius: 8px; overflow: hidden; background: var(--soft);
@@ -62,6 +63,21 @@
   #status { min-height: 18px; margin: 0 0 8px; color: var(--accent); font-size: 12px; }
   footer { justify-content: space-between; }
   footer .minor { display: flex; gap: 6px; }
+  .mood-picker { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; margin: 12px 0; }
+  .mood-picker button { padding: 5px 2px; font-size: 12px; }
+  .mood-picker span { display: block; font-size: 20px; line-height: 1.2; }
+  .mood-picker button[aria-pressed="true"] { background: var(--soft); border-color: var(--accent); font-weight: 700; }
+  #float-mood-editor { margin-top: 8px; }
+  #float-mood-body {
+    display: block; width: 100%; height: 92px; margin: 0 0 7px; padding: 7px 8px;
+    resize: none; border: 1px solid var(--line); border-radius: 7px; color: var(--ink);
+    background: white; font: inherit; line-height: 1.5;
+  }
+  #float-mood-body:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+  #mood-draft-state, #mood-error { margin: 4px 0 0; font-size: 12px; color: var(--muted); }
+  #mood-error:empty, #mood-draft-state:empty { display: none; }
+  #float-mood-editor .row { flex-wrap: wrap; }
+  .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 </style>
 </head>
 <body>
@@ -74,9 +90,14 @@
   <button type="button" id="expand" aria-controls="details" aria-expanded="false" disabled>展开</button>
 </header>
 <section class="body" id="details" hidden aria-label="悬浮计时控制">
+  <div id="float-timer">
   <div class="row summary">
     <strong id="phase">工间计时</strong>
-    <span id="breaks"></span>
+    <div class="daily-counts">
+      <span id="breaks"></span>
+      <span id="mood-count"></span>
+    </div>
+    <button type="button" id="record-mood" aria-controls="float-mood" aria-expanded="false">记录心情</button>
   </div>
   <progress id="progress" max="100" value="0" aria-label="计时进度"></progress>
   <p id="next"></p>
@@ -94,6 +115,36 @@
     </div>
     <button type="button" class="primary" id="show-main">打开工作台</button>
   </footer>
+  </div>
+  <section id="float-mood" hidden aria-labelledby="float-mood-title">
+    <div class="row summary">
+      <strong id="float-mood-title">此刻心情如何？</strong>
+      <button type="button" id="back-to-timer">返回</button>
+    </div>
+    <div class="mood-picker" aria-label="选择后保存心情">
+      <button type="button" data-mood="1"><span aria-hidden="true">😞</span>很低落</button>
+      <button type="button" data-mood="2"><span aria-hidden="true">🙁</span>有点低落</button>
+      <button type="button" data-mood="3"><span aria-hidden="true">😐</span>平静</button>
+      <button type="button" data-mood="4"><span aria-hidden="true">🙂</span>不错</button>
+      <button type="button" data-mood="5"><span aria-hidden="true">😄</span>很开心</button>
+    </div>
+    <div class="row">
+      <button type="button" id="write-mood" aria-controls="float-mood-editor" aria-expanded="false">写一篇日记</button>
+      <button type="button" id="supplement-mood" hidden>补写刚才的记录</button>
+    </div>
+    <section id="float-mood-editor" hidden aria-label="日记输入">
+      <textarea id="float-mood-body" aria-label="日记正文" placeholder="想写什么就写什么……" maxlength="12000" spellcheck="false"></textarea>
+      <div class="row">
+        <button type="button" class="primary" id="save-float-mood">保存</button>
+        <button type="button" id="collapse-float-mood">收起输入区</button>
+        <button type="button" id="open-mood-workbench">到工作台</button>
+        <button type="button" id="reload-float-mood" hidden>载入共享草稿</button>
+      </div>
+      <p id="mood-draft-state" role="status"></p>
+    </section>
+    <p id="mood-error" role="status"></p>
+  </section>
+  <span id="mood-saved" class="visually-hidden" role="status"></span>
 </section>
 <script>
   const get = id => document.getElementById(id);
@@ -104,8 +155,29 @@
   let commanding = false;
   let request = 0;
   let refreshTimer;
+  let moodSaving = false;
+  let moodFeedbackTimer;
+  let moodAttempt;
+  let lastQuickId;
+  let moodEditor;
+  let moodEditorBusy = false;
+  let composing = false;
+  let draftTimer;
+  let draftWrite;
+  let seenRevision;
+  const moodBody = get('float-mood-body');
+  const moodOptions = [...document.querySelectorAll('[data-mood]')];
+
+  function showMood(open) {
+    get('record-mood').setAttribute('aria-expanded', String(open));
+    get('float-timer').hidden = open;
+    get('float-mood').hidden = !open;
+    get('supplement-mood').hidden = !lastQuickId || !!moodEditor;
+    get('mood-error').textContent = '';
+  }
 
   function setExpanded(expanded) {
+    if (!expanded && !get('float-mood').hidden) showMood(false);
     document.documentElement.classList.toggle('expanded', expanded);
     get('details').hidden = !expanded;
     expander.setAttribute('aria-expanded', String(expanded));
@@ -122,6 +194,8 @@
     get('progress').value = timer.progress;
     get('next').textContent = timer.next;
     get('breaks').textContent = '今日已休息 ' + timer.breaks + ' 次';
+    const moodCount = Number.isInteger(timer.moodCount) ? '今日心情 ' + timer.moodCount + ' 次' : '';
+    if (get('mood-count').textContent !== moodCount) get('mood-count').textContent = moodCount;
     const status = get('status');
     if (status.textContent !== (timer.status || '')) status.textContent = timer.status || '';
     const label = timer.button || '开始';
@@ -132,6 +206,7 @@
     document.querySelector('[data-action=switch]').textContent = rest ? '切到工作' : '切到休息';
     controls.forEach(button => { button.disabled = button.dataset.action === 'skip' && !rest; });
     expander.disabled = false;
+    refreshSharedDraft(timer.revision);
   }
 
   function schedule() {
@@ -173,7 +248,8 @@
   }
 
   expander.addEventListener('click', () => act(async api => {
-    await api.set_expanded(expander.getAttribute('aria-expanded') !== 'true');
+    const expand = expander.getAttribute('aria-expanded') !== 'true';
+    if (expand || await closeMoodEditor()) await api.set_expanded(expand);
   }));
   get('pin').addEventListener('click', () => act(async api => { await api.toggle_topmost(); }));
   get('hide').addEventListener('click', async () => {
@@ -186,7 +262,283 @@
       get('status').textContent = '暂时无法打开工作台。';
     }
   });
-  get('exit').addEventListener('click', () => window.pywebview.api.exit_application());
+  get('record-mood').addEventListener('click', () => {
+    showMood(true);
+    get('back-to-timer').focus({preventScroll: true});
+  });
+  get('back-to-timer').addEventListener('click', async () => {
+    if (!await closeMoodEditor()) return;
+    showMood(false);
+    get('record-mood').focus({preventScroll: true});
+  });
+
+  function newRequestId() {
+    const random = crypto.getRandomValues(new Uint8Array(16));
+    return Array.from(random, value => value.toString(16).padStart(2, '0')).join('');
+  }
+
+  function reportMoodSaved() {
+    get('mood-saved').textContent = '已记录';
+    get('record-mood').textContent = '已记录';
+    clearTimeout(moodFeedbackTimer);
+    moodFeedbackTimer = setTimeout(() => {
+      get('record-mood').textContent = '记录心情';
+      get('mood-saved').textContent = '';
+    }, 2000);
+  }
+
+  for (const button of moodOptions) {
+    button.addEventListener('click', async () => {
+      if (moodSaving || moodEditorBusy) return;
+      const mood = Number(button.dataset.mood);
+      if (moodEditor) {
+        moodEditor.mood = moodEditor.mood === mood ? null : mood;
+        renderMoodChoices();
+        queueDraft();
+        return;
+      }
+      moodSaving = true;
+      moodOptions.forEach(option => { option.disabled = true; });
+      get('mood-error').textContent = '';
+      try {
+        if (moodAttempt?.mood !== mood) moodAttempt = {mood, id: newRequestId()};
+        const saved = await window.pywebview.api.record_mood(mood, moodAttempt.id);
+        if (!saved?.id) throw new Error();
+        lastQuickId = saved.id;
+        moodAttempt = null;
+        const returnFocus = get('float-mood').contains(document.activeElement);
+        showMood(false);
+        if (returnFocus) get('record-mood').focus({preventScroll: true});
+        reportMoodSaved();
+      } catch {
+        if (get('float-mood').hidden && timer?.expanded) showMood(true);
+        get('mood-error').textContent = '暂时无法保存，请重试。';
+      } finally {
+        moodSaving = false;
+        moodOptions.forEach(option => { option.disabled = false; });
+      }
+    });
+  }
+  async function moodRequest(action, payload) {
+    const reply = await window.pywebview.api.mood_editor(action, payload);
+    if (!reply?.ok || !reply.data) throw new Error(reply?.error || '日记暂时不可用，请重试。');
+    return reply.data;
+  }
+
+  function renderMoodChoices() {
+    for (const option of moodOptions) {
+      option.setAttribute('aria-pressed', String(moodEditor?.mood === Number(option.dataset.mood)));
+    }
+  }
+
+  function setDraftSnapshot(snapshot) {
+    moodEditor.snapshot = snapshot;
+    moodEditor.mood = snapshot.mood;
+    if (moodBody.value !== snapshot.body) moodBody.value = snapshot.body;
+    renderMoodChoices();
+    get('reload-float-mood').hidden = true;
+    get('mood-draft-state').textContent = snapshot.hasDraft ? '已载入草稿' : '';
+  }
+
+  function draftChanged() {
+    return !!moodEditor && (moodBody.value !== moodEditor.snapshot.body.replace(/\r\n?/g, '\n') ||
+      moodEditor.mood !== moodEditor.snapshot.mood);
+  }
+
+  function draftPayload(editor) {
+    const {id, version, draftToken} = editor.snapshot;
+    return {id, version, expectedDraftToken: draftToken, mood: editor.mood, body: moodBody.value};
+  }
+
+  async function persistFloatMoodDraft() {
+    clearTimeout(draftTimer);
+    while (draftWrite) await draftWrite;
+    if (composing) return false;
+    if (!draftChanged()) return true;
+    const editor = moodEditor;
+    const payload = draftPayload(editor);
+    draftWrite = (async () => {
+      try {
+        const snapshot = await moodRequest('float-draft', payload);
+        if (moodEditor === editor) {
+          editor.snapshot = snapshot;
+          get('mood-draft-state').textContent = '草稿已保存';
+          get('reload-float-mood').hidden = true;
+        }
+        return true;
+      } catch (error) {
+        if (moodEditor === editor) {
+          get('mood-draft-state').textContent = error.message || '草稿暂时无法保存。';
+          get('reload-float-mood').hidden = false;
+        }
+        return false;
+      }
+    })();
+    try {
+      return await draftWrite;
+    } finally {
+      draftWrite = null;
+    }
+  }
+
+  function queueDraft() {
+    clearTimeout(draftTimer);
+    if (!composing) draftTimer = setTimeout(persistFloatMoodDraft, 300);
+  }
+
+  async function refreshSharedDraft(revision) {
+    if (!moodEditor || moodEditorBusy || draftWrite || composing || draftChanged() || revision === seenRevision) return;
+    const editor = moodEditor;
+    seenRevision = revision;
+    try {
+      const snapshot = await moodRequest('float-open', {id: editor.snapshot.id});
+      if (moodEditor === editor && !moodEditorBusy && !draftWrite && !composing && !draftChanged() &&
+          (snapshot.version !== editor.snapshot.version || snapshot.draftToken !== editor.snapshot.draftToken)) {
+        setDraftSnapshot(snapshot);
+        get('mood-draft-state').textContent = '已同步工作台修改';
+      }
+    } catch {
+      // Keep the editor intact when the current entry is unavailable.
+    }
+  }
+
+  async function openMoodEditor(id) {
+    if (moodSaving || moodEditorBusy || moodEditor) return;
+    moodEditorBusy = true;
+    try {
+      const snapshot = await moodRequest('float-open', id ? {id} : {});
+      if (!await window.pywebview.api.set_mood_editing(true)) return;
+      moodEditor = {requestId: newRequestId()};
+      seenRevision = timer?.revision;
+      setDraftSnapshot(snapshot);
+      get('float-mood-editor').hidden = false;
+      get('write-mood').setAttribute('aria-expanded', 'true');
+      get('supplement-mood').hidden = true;
+      get('mood-error').textContent = '';
+      moodBody.focus({preventScroll: true});
+    } catch (error) {
+      get('mood-error').textContent = error.message || '暂时无法打开日记。';
+    } finally {
+      moodEditorBusy = false;
+    }
+  }
+
+  function resetMoodEditor() {
+    clearTimeout(draftTimer);
+    moodEditor = null;
+    composing = false;
+    moodBody.value = '';
+    renderMoodChoices();
+    get('float-mood-editor').hidden = true;
+    get('write-mood').setAttribute('aria-expanded', 'false');
+    get('supplement-mood').hidden = !lastQuickId;
+  }
+
+  async function closeMoodEditor({flush = true, force = false} = {}) {
+    if (moodEditorBusy && !force) return false;
+    if (!moodEditor) return true;
+    if (flush && composing) return false;
+    const wasBusy = moodEditorBusy;
+    moodEditorBusy = true;
+    moodBody.readOnly = true;
+    try {
+      if (flush && !await persistFloatMoodDraft()) return false;
+      if (!await window.pywebview.api.set_mood_editing(false)) return false;
+      resetMoodEditor();
+      return true;
+    } finally {
+      moodEditorBusy = wasBusy;
+      moodBody.readOnly = wasBusy;
+    }
+  }
+
+  moodBody.addEventListener('input', queueDraft);
+  moodBody.addEventListener('compositionstart', () => {
+    composing = true;
+    clearTimeout(draftTimer);
+  });
+  moodBody.addEventListener('compositionend', () => {
+    composing = false;
+    queueDraft();
+  });
+  get('write-mood').addEventListener('click', () => moodEditor ? closeMoodEditor() : openMoodEditor());
+  get('supplement-mood').addEventListener('click', () => openMoodEditor(lastQuickId));
+  get('collapse-float-mood').addEventListener('click', async () => {
+    if (await closeMoodEditor()) get('write-mood').focus({preventScroll: true});
+  });
+  get('reload-float-mood').addEventListener('click', async () => {
+    if (!moodEditor || moodEditorBusy || draftWrite || composing) return;
+    if (draftChanged() && !confirm('载入共享草稿会替换当前输入。可先复制你刚写的文字。')) return;
+    moodEditorBusy = true;
+    moodBody.readOnly = true;
+    try {
+      setDraftSnapshot(await moodRequest('float-open', {id: moodEditor.snapshot.id}));
+    } catch (error) {
+      get('mood-draft-state').textContent = error.message;
+    } finally {
+      moodBody.readOnly = false;
+      moodEditorBusy = false;
+    }
+  });
+  get('save-float-mood').addEventListener('click', async () => {
+    if (!moodEditor || moodEditorBusy || composing) return;
+    if (moodEditor.mood === null && !moodBody.value.trim()) {
+      get('mood-draft-state').textContent = '写一点文字或选一个心情即可保存。';
+      return;
+    }
+    moodEditorBusy = true;
+    moodBody.readOnly = true;
+    try {
+      if (!await persistFloatMoodDraft()) return;
+      await moodRequest('float-save', {...draftPayload(moodEditor), requestId: moodEditor.requestId});
+      lastQuickId = null;
+      if (await closeMoodEditor({flush: false, force: true})) showMood(false);
+      reportMoodSaved();
+    } catch (error) {
+      get('mood-draft-state').textContent = error.message || '日记暂时无法保存。';
+      get('reload-float-mood').hidden = false;
+    } finally {
+      moodBody.readOnly = false;
+      moodEditorBusy = false;
+    }
+  });
+  get('open-mood-workbench').addEventListener('click', async () => {
+    if (!moodEditor || moodEditorBusy || composing) return;
+    moodEditorBusy = true;
+    moodBody.readOnly = true;
+    try {
+      if (!await persistFloatMoodDraft()) return;
+      if (!await window.pywebview.api.show_mood_journal(moodEditor.snapshot.id)) throw new Error();
+      if (await closeMoodEditor({flush: false, force: true})) showMood(false);
+    } catch {
+      get('mood-draft-state').textContent = '暂时无法打开工作台。';
+    } finally {
+      moodBody.readOnly = false;
+      moodEditorBusy = false;
+    }
+  });
+  window.flushFloatMoodDraft = async () => {
+    do {
+      if (!await persistFloatMoodDraft()) return false;
+    } while (draftChanged());
+    return true;
+  };
+  window.resetFloatMoodView = () => {
+    resetMoodEditor();
+    showMood(false);
+  };
+  get('exit').addEventListener('click', async () => {
+    if (commanding) return;
+    commanding = true;
+    request += 1;
+    clearTimeout(refreshTimer);
+    try {
+      await window.pywebview.api.exit_application();
+    } finally {
+      commanding = false;
+      schedule();
+    }
+  });
   window.addEventListener('pywebviewready', refresh, {once: true});
 </script>
 </body>

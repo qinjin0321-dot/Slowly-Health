@@ -42,8 +42,9 @@ def single_instance(data_dir):
 
 
 @contextmanager
-def desktop_runtime(data_dir, updater=None):
-    options = {'local_root': data_dir, 'updates_enabled': False, 'timer_enabled': True, 'shared_timer': True}
+def desktop_runtime(data_dir, updater=None, *, validating_startup=False):
+    options = {'local_root': data_dir, 'updates_enabled': False, 'timer_enabled': True, 'shared_timer': True,
+               'sqlite_enabled': True, 'validating_startup': validating_startup}
     if updater is not None:
         options['desktop_updater'] = updater
     state = State(**options)
@@ -51,14 +52,14 @@ def desktop_runtime(data_dir, updater=None):
         server.state = state
         server.host = f'127.0.0.1:{server.server_port}'
         thread = threading.Thread(target=server.serve_forever, name='slowly-local-server', daemon=True)
-        state.start_timer()
+        state.start_services()
         thread.start()
         try:
             yield f'http://{server.host}/', state
         finally:
             server.shutdown()
             thread.join()
-            state.stop_timer()
+            state.stop_services()
 
 
 @contextmanager
@@ -102,22 +103,23 @@ def main():
                     if not startup_update_permitted(data_dir, args.desktop_update_ready, executable=executable):
                         return 0
                     updater = DesktopUpdater(data_dir, executable=executable)
-                    with desktop_runtime(data_dir, updater) as (url, state):
+                    with desktop_runtime(data_dir, updater, validating_startup=args.desktop_update_ready is not None) as (url, state):
                         import webview
 
                         webview.settings['ALLOW_DOWNLOADS'] = True
                         ready = None
                         if args.desktop_update_ready is not None and executable is not None:
-                            ready = lambda: mark_ready(executable, args.desktop_update_ready)
+                            ready = lambda: state.confirm_startup(lambda: mark_ready(executable, args.desktop_update_ready))
                         windows = DesktopWindows(webview, url, state, data_dir, updater=updater, ready=ready)
                         wake.listen(windows.open_timer_float)
                         if updater.auto and not args.no_update_check:
                             background(lambda: _check_updates(state))
                         webview.start(gui='edgechromium', private_mode=False, storage_path=str(data_dir / 'webview'))
+                        windows.wait_for_native_shutdown()
             except AlreadyRunning:
                 wake.signal()
     except Exception as exc:
-        LOG.exception('Desktop failed to start')
+        LOG.error('Desktop failed to start (%s)', type(exc).__name__)
         ctypes.windll.user32.MessageBoxW(None, f'无法启动慢一点。\n\n{exc}', TITLE, 0x10)
         return 1
     return 0

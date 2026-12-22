@@ -1,8 +1,10 @@
 """Slowly Health local server. Python 3.9+, standard library only."""
 import argparse, datetime as dt, hashlib, json, os, re, secrets, ssl, sys, threading, urllib.request, urllib.parse, webbrowser
+from collections import deque
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError, URLError
+import mood_journal
 from timer_service import TimerService
 
 try:
@@ -142,7 +144,8 @@ def desktop_release_page():
 
 class State:
     def __init__(self, root=ROOT, verify=True, *, local_root=None, updates_enabled=True,
-                 timer_enabled=False, shared_timer=False, desktop_updater=None):
+                 timer_enabled=False, shared_timer=False, desktop_updater=None,
+                 sqlite_enabled=False, validating_startup=False):
         local_root = root if local_root is None else Path(local_root)
         self.root = root
         self.root_id = hashlib.sha256(str(local_root.resolve()).encode()).hexdigest()[:24]
@@ -160,6 +163,8 @@ class State:
         self.updates_enabled = updates_enabled
         self.desktop_updater = desktop_updater
         self._desktop_update_pending = False
+        self._validating_startup = validating_startup
+        self.mood_only_revisions = deque(maxlen=64)
         self.timer_enabled = timer_enabled or shared_timer
         self.base_version = html_version(self.base.read_bytes())
         self.active = {'current': self.base_version, 'previous': None}
@@ -167,7 +172,14 @@ class State:
         if self.updates_enabled:
             self.settings = load(self.config, {'repo': 'qinjin0321-dot/Slowly-Health', 'auto': True})
             self.active = load(self.pointer, self.active)
-        self.record = load(self.data, {'revision': 0, 'data': None})
+        self.data_management = None
+        if sqlite_enabled:
+            from data_service import DataManagement
+
+            self.data_management = DataManagement(self, local_root)
+            self.record = self.data_management.store.load()
+        else:
+            self.record = load(self.data, {'revision': 0, 'data': None})
         if not isinstance(self.record,dict) or not isinstance(self.record.get('revision'),int): raise ValueError('数据文件异常，请从备份恢复')
         self.timer = TimerService(self) if shared_timer else None
         if verify: self.page()  # fail loudly, never silently overwrite damaged data
@@ -192,11 +204,19 @@ class State:
         if self.desktop_updater is not None:
             details.update(version=self.desktop_updater.version, updatesMode='desktop-full', auto=self.desktop_updater.auto,
                            desktopUpdate=self.desktop_updater.latest, desktopUpdateResult=self.desktop_updater.result())
+        if self.data_management is not None:
+            details['dataManagement'] = True
+            details['moodJournal'] = True
         return details
     def backup(self,reason):
         if self.data.exists():
             name=dt.datetime.now().strftime('%Y%m%d-%H%M%S-%f')+'-'+reason+'.json'; atomic(self.backups/name,self.data.read_bytes())
     def persist_record(self, record, *, importing=False):
+        if self.data_management is not None:
+            if self._validating_startup:
+                raise ValueError('桌面程序正在核对升级后的数据，请稍等。')
+            self.record = self.data_management.save(record, importing=importing)
+            return
         if importing or (self.data.exists() and dt.date.fromtimestamp(self.data.stat().st_mtime) != dt.date.today()):
             self.backup('import' if importing else 'daily')
         dump(self.data, record)
@@ -210,7 +230,34 @@ class State:
         if self.timer is not None:
             self.timer.stop()
 
+    @property
+    def update_pending(self):
+        return self._desktop_update_pending or self._validating_startup
+
+    def start_services(self):
+        if self._validating_startup:
+            return
+        self.start_timer()
+        if self.data_management is not None:
+            self.data_management.start()
+
+    def confirm_startup(self, mark_ready):
+        with self.lock:
+            self.timer.preview()
+            if self.data_management is not None:
+                self.data_management.store.check_integrity()
+            mark_ready()
+            self._validating_startup = False
+            self.start_services()
+
+    def stop_services(self):
+        if self.data_management is not None:
+            self.data_management.stop()
+        self.stop_timer()
+
     def timer_snapshot(self):
+        if self._validating_startup:
+            return self.timer.preview()
         return self.timer.snapshot()
 
     def timer_command(self, action, seq=None):
@@ -219,7 +266,21 @@ class State:
             return self.timer.command(action, seq)
 
     def interrupt_timer(self, reason):
+        if self._validating_startup:
+            return self.timer.preview()
         return self.timer.interrupt(reason)
+
+    def mood_operation(self, action, payload):
+        if self.data_management is None:
+            return None
+        return mood_journal.operation(self, action, payload)
+
+    def mood_count_today(self):
+        with self.lock:
+            today = dt.date.today().isoformat()
+            data = self.record['data'] or {}
+            entries = data.get(mood_journal.KEY, {}).get('entries', {})
+            return sum(entry['recordedAt'][:10] == today for entry in entries.values())
 
     def save(self, payload):
         with self.lock:
@@ -230,18 +291,24 @@ class State:
                 raise ValueError('数据格式不正确')
             credits = []
             if payload.get('revision') != self.record['revision']:
-                merged = self.timer.rebase_automatic_credits(data, payload.get('revision')) if self.timer and not importing else None
+                merged = None
+                if self.timer and not importing:
+                    merged = self.timer.rebase_automatic_credits(data, payload.get('revision'), self.mood_only_revisions)
                 if merged is None:
                     raise ValueError('记录已在其他页面修改，请先导出当前记录，再刷新页面')
                 data, credits = merged
+            if self.data_management is not None:
+                data = mood_journal.preserve_existing(data, self.record['data'], replace=False)
             timer = self.record.get('timer')
             if self.timer is not None:
                 timer = self.timer.settings_transition(data, importing)
             elif self.timer_enabled and 'timer' in payload:
                 timer = validate_timer(payload['timer'])
-            record = {'revision': self.record['revision'] + 1, 'data': data}
+            record = {**self.record, 'revision': self.record['revision'] + 1, 'data': data}
             if timer is not None:
                 record['timer'] = timer
+            else:
+                record.pop('timer', None)
             self.persist_record(record, importing=importing)
             result = {'revision': record['revision']}
             if credits:
@@ -328,6 +395,8 @@ class State:
             'message': message,
         }
     def require_writable(self):
+        if self._validating_startup:
+            raise ValueError('桌面程序正在核对升级后的数据，请稍等。')
         if self._desktop_update_pending:
             raise ValueError('桌面更新已开始，请等待应用重启后再修改。')
 
@@ -363,6 +432,9 @@ class State:
         self.backup('before-rollback'); pointer={'current':v,'previous':self.active['current']}; dump(self.pointer,pointer); self.active=pointer; self.candidate=None; return self.info()
 
 class Handler(BaseHTTPRequestHandler):
+    vendor_assets = {'/vendor/quill.js': 'text/javascript; charset=utf-8',
+                     '/vendor/quill.snow.css': 'text/css; charset=utf-8'}
+
     def log_message(self,*args): pass
     def send(self,status,data,ctype='application/json; charset=utf-8'):
         raw=data if isinstance(data,bytes) else json.dumps(data,ensure_ascii=False).encode()
@@ -374,6 +446,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(403, {'code': 'origin_denied', 'error': '仅允许本机访问'})
         s = self.server.state
         try:
+            if self.path in self.vendor_assets:
+                asset = s.base.parent / 'vendor' / self.path.rsplit('/', 1)[-1]
+                if asset.is_file():
+                    return self.send(200, asset.read_bytes(), self.vendor_assets[self.path])
+                return self.send(404, {'error': '未找到编辑器资源'})
             if self.path == '/api/ping':
                 return self.send(200, {'service': s.service, 'root_id': s.root_id})
             if self.path == '/api/timer' and s.timer is not None:
@@ -386,6 +463,8 @@ class Handler(BaseHTTPRequestHandler):
                     record = {
                         **s.record, 'token': s.token, 'service': s.service, 'root_id': s.root_id, **s.info(),
                     }
+                    if s.data_management is not None and mood_journal.KEY in (record.get('data') or {}):
+                        record['data'] = {key: value for key, value in record['data'].items() if key != mood_journal.KEY}
                     if snapshot is not None:
                         record.update(sharedTimer=True, timer=snapshot)
                     elif s.timer_enabled:
@@ -417,6 +496,12 @@ class Handler(BaseHTTPRequestHandler):
                 if type(p.get('seq')) is not int:
                     raise ValueError('缺少计时状态序号，请刷新后重试')
                 return self.send(200, s.timer_command(p.get('action'), p['seq']))
+            if self.path.startswith('/api/data/') and s.data_management is not None:
+                result = s.data_management.operation(self.path.removeprefix('/api/data/'), p)
+                return self.send(200, result) if result is not None else self.send(404, {'error': '未找到'})
+            if self.path.startswith('/api/mood/'):
+                result = s.mood_operation(self.path.removeprefix('/api/mood/'), p)
+                return self.send(200, result) if result is not None else self.send(404, {'error': '未找到'})
             operations = {
                 '/api/config': lambda: s.configure(p), '/api/check': s.check,
                 '/api/install': lambda: s.install(p.get('version')), '/api/rollback': lambda: self.rollback_locked(s),
