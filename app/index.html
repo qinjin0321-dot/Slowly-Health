@@ -1143,7 +1143,8 @@ let updateCandidate=null,updateBusy=false;
 const updateMsg=t=>$('updateMessage').textContent=t;
 const fullDesktopUpdates = session?.updatesMode === 'desktop-full';
 const desktopUpdates = fullDesktopUpdates || session?.updatesMode === 'desktop-check';
-const releaseLink = node('a', '打开 GitHub 发布页');
+const releaseLink = node('a', '打开 GitHub 发布页手动下载');
+const setupLink = node('a', '下载 Windows 安装包');
 const latestDesktopVersion = node('p', '最新桌面版 尚未检查', 'muted');
 const desktopUpdateResult = node('p', null, 'status');
 desktopUpdateResult.setAttribute('role', 'status');
@@ -1152,6 +1153,11 @@ if (desktopUpdates) {
   releaseLink.target = '_blank';
   releaseLink.rel = 'noopener noreferrer';
   $('updateNotes').before(releaseLink);
+  setupLink.target = '_blank';
+  setupLink.rel = 'noopener noreferrer';
+  setupLink.hidden = true;
+  setupLink.style.marginLeft = '12px';
+  releaseLink.after(setupLink);
   $('updateRepo').readOnly = true;
   $('updateAuto').closest('label').hidden = !fullDesktopUpdates;
   $('updateConfig').hidden = !fullDesktopUpdates;
@@ -1187,11 +1193,16 @@ function renderRelease(result) {
   $('updateNotes').textContent = result.notes || '';
   if (fullDesktopUpdates) {
     $('updateVersion').textContent = '当前桌面版 ' + (result.currentVersion || session.version);
+    const versionLabel = result.cached ? '上次确认的桌面版 ' : (result.confirmed === false ? '发布动态显示 ' : '最新桌面版 ');
     latestDesktopVersion.textContent = result.latestVersion
-      ? '最新桌面版 ' + result.latestVersion
-      : '最新桌面版 暂无发布信息';
+      ? versionLabel + result.latestVersion
+      : '最新桌面版 暂时无法确认';
   }
-  if (desktopUpdates) releaseLink.href = result.releaseUrl || session.releasesUrl;
+  if (desktopUpdates) {
+    releaseLink.href = result.releaseUrl || session.releasesUrl;
+    setupLink.hidden = !result.setupUrl;
+    if (result.setupUrl) setupLink.href = result.setupUrl;
+  }
   $('updateOpen').textContent = result.available ? '软件更新 · 有新版' : '软件更新';
 }
 function renderDesktopUpdateResult(result) {

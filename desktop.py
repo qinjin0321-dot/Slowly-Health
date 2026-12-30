@@ -72,12 +72,29 @@ def serve_local(data_dir):
         yield url
 
 
-def _check_updates(state):
-    with state.update_lock:
-        try:
-            state.check_desktop()
-        except (OSError, ValueError):
-            LOG.info('Startup update check unavailable', exc_info=True)
+def _check_updates(state, stopped):
+    updater = state.desktop_updater
+    startup = True
+    while not stopped.is_set():
+        if not updater.auto or state.update_pending:
+            stopped.wait(60)
+            continue
+        if stopped.wait(updater.next_automatic_check(startup=startup)):
+            return
+        with state.update_lock:
+            if stopped.is_set():
+                return
+            if not updater.auto or state.update_pending or updater.next_automatic_check(startup=startup) > 0:
+                continue
+            try:
+                result = state.check_desktop()
+            except (OSError, ValueError):
+                LOG.info('Background update check unavailable', exc_info=True)
+                result = None
+        if result and result.get('confirmed'):
+            startup = False
+        else:
+            stopped.wait(updater.retry_automatic_check())
 
 
 def confirm_switch(old, new):
@@ -203,10 +220,14 @@ def main():
                     windows = DesktopWindows(webview, url, state, data_dir, updater=updater, ready=ready)
                     owner.listen(windows.open_timer_float, lambda: not state.update_pending and windows.exit_application(switching=True))
                     wake.listen(windows.open_timer_float)
-                    if updater.auto and not args.no_update_check:
-                        background(lambda: _check_updates(state))
-                    webview.start(gui='edgechromium', private_mode=False, storage_path=str(data_dir / 'webview'))
-                    windows.wait_for_native_shutdown()
+                    update_stop = threading.Event()
+                    if not args.no_update_check:
+                        background(lambda: _check_updates(state, update_stop))
+                    try:
+                        webview.start(gui='edgechromium', private_mode=False, storage_path=str(data_dir / 'webview'))
+                        windows.wait_for_native_shutdown()
+                    finally:
+                        update_stop.set()
     except InstanceError as exc:
         ctypes.windll.user32.MessageBoxW(None, str(exc), SWITCH_TITLE, 0x30)
         return 1

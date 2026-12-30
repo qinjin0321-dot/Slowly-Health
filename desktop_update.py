@@ -27,8 +27,14 @@ RELEASES = f'https://github.com/{OFFICIAL_REPO}/releases'
 TAG_PREFIX = 'desktop-v'
 EXE_NAME = 'SlowlyHealth.exe'
 SIGNATURE_NAME = EXE_NAME + '.sig'
+SETUP_NAME = 'SlowlyHealth-Setup.exe'
 MAX_EXE_BYTES = 256 * 1024 * 1024
 MAX_DOWNLOAD_SECONDS = 180
+STARTUP_CHECK_INTERVAL = 6 * 60 * 60
+RUNNING_CHECK_INTERVAL = 12 * 60 * 60
+MANUAL_CHECK_INTERVAL = 15
+INITIAL_CHECK_RETRY = 5 * 60
+MAX_CHECK_RETRY = 60 * 60
 VERSION_PATTERN = re.compile(r'(?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5})){2}\Z')
 SHA256 = re.compile(r'[a-f0-9]{64}\Z')
 
@@ -171,17 +177,21 @@ def exact_asset(release, tag, name, max_size):
     return Asset(url, size, digest[7:].lower())
 
 
+def validate_asset_url(url):
+    dest = urlsplit(url)
+    if (dest.scheme != 'https' or dest.hostname not in ('github.com', 'release-assets.githubusercontent.com',
+                                                      'objects.githubusercontent.com')
+            or dest.username or dest.password or dest.port not in (None, 443)):
+        raise ValueError('拒绝非官方 GitHub 附件地址')
+
+
 def download_asset(asset, op, target, timeout=MAX_DOWNLOAD_SECONDS):
     digest = hashlib.sha256()
     length = 0
     deadline = time.monotonic() + timeout
     partial = target.with_name(target.name + '.part')
     with op(asset.url, 'application/octet-stream') as response, partial.open('xb') as file:
-        dest = urlsplit(response.geturl())
-        if (dest.scheme != 'https' or dest.hostname not in ('github.com', 'release-assets.githubusercontent.com',
-                                                          'objects.githubusercontent.com')
-                or dest.username or dest.password or dest.port not in (None, 443)):
-            raise ValueError('拒绝非官方 GitHub 附件地址')
+        validate_asset_url(response.geturl())
         read = getattr(response, 'read1', response.read)
         while True:
             if time.monotonic() >= deadline:
@@ -209,10 +219,16 @@ class DesktopUpdater:
         self.version = version
         version_parts(version)
         self.config = self.data_dir / 'desktop-update.json'
+        self.check_cache_file = self.data_dir / 'desktop-update-check.json'
         self.candidate = None
         self.latest = None
         self.staged = None
-        self.retry_check_after = 0
+        self.retry_api_after = 0
+        self.retry_api_at = 0
+        self.manual_retry_after = 0
+        self.check_retry = INITIAL_CHECK_RETRY
+        self.last_checked = 0
+        self.last_release = None
         self.auto = True
         if self.config.exists():
             try:
@@ -221,23 +237,88 @@ class DesktopUpdater:
                     self.auto = saved
             except (OSError, ValueError, AttributeError):
                 pass
+        self.load_check_cache()
+
+    def load_check_cache(self):
+        try:
+            saved = read_json(self.check_cache_file)
+        except (OSError, ValueError):
+            return
+        retry_at = saved.get('retryApiAt')
+        if type(retry_at) is int and retry_at > time.time():
+            self.retry_api_at = retry_at
+            self.retry_api_after = time.monotonic() + retry_at - time.time()
+        known = saved.get('lastRelease')
+        if not isinstance(known, dict):
+            return
+        try:
+            version_parts(known.get('version'))
+        except ValueError:
+            return
+        checked = known.get('checkedAt')
+        if type(checked) is not int or not 0 < checked <= time.time() or not isinstance(known.get('notes'), str):
+            return
+        self.last_checked = checked
+        self.last_release = {'version': known['version'], 'checkedAt': checked, 'notes': known['notes'][:4000]}
+        self.unavailable('已保留上次确认的版本信息，可手动检查更新。')
+
+    def save_check_cache(self):
+        try:
+            write_json(self.check_cache_file, {'lastRelease': self.last_release, 'retryApiAt': self.retry_api_at})
+        except OSError:
+            pass  # Version checks still work if the temporary metadata cache cannot be saved.
+
+    def record_release_check(self, result, *, source):
+        result.update(confirmed=True, source=source)
+        self.check_retry = INITIAL_CHECK_RETRY
+        version = result['latestVersion']
+        if version:
+            self.last_checked = int(time.time())
+            self.last_release = {'version': version, 'notes': result['notes'], 'checkedAt': self.last_checked}
+            self.save_check_cache()
+        return result
+
+    def next_automatic_check(self, *, startup=False):
+        interval = STARTUP_CHECK_INTERVAL if startup else RUNNING_CHECK_INTERVAL
+        return max(0, self.last_checked + interval - time.time()) if self.last_checked else 0
+
+    def retry_automatic_check(self):
+        delay = self.check_retry
+        if delay == RUNNING_CHECK_INTERVAL:
+            self.check_retry = INITIAL_CHECK_RETRY
+        else:
+            self.check_retry = RUNNING_CHECK_INTERVAL if delay == MAX_CHECK_RETRY else min(delay * 2, MAX_CHECK_RETRY)
+        return delay
+
+    def manual_check(self, check):
+        if self.latest is not None and time.monotonic() < self.manual_retry_after:
+            return self.latest
+        try:
+            return check()
+        finally:
+            self.manual_retry_after = time.monotonic() + MANUAL_CHECK_INTERVAL
 
     def configure(self, auto, write_json):
         new_auto = auto is True
         write_json(self.config, {'auto': new_auto})
         self.auto = new_auto
 
-    def consider(self, release, tag, version):
+    def consider(self, release, tag, version, *, from_public_page=False):
         self.candidate = None
         if tag != TAG_PREFIX + version:
             return self.unavailable('GitHub 上暂无桌面版发布。')
         package = exact_asset(release, tag, EXE_NAME, MAX_EXE_BYTES)
         signature = exact_asset(release, tag, SIGNATURE_NAME, 1024)
+        setup = exact_asset(release, tag, SETUP_NAME, MAX_EXE_BYTES)
         newer = version_parts(version) > version_parts(self.version)
         installable = bool(package and signature and newer and self.keys and self.executable)
         if installable:
             self.candidate = (version, package, signature)
             message = f'发现桌面版 {version}。请检查更新内容后确认安装。'
+        elif from_public_page and not newer:
+            message = f'当前桌面版 {self.version} 已是最新或高于 GitHub 发布动态中的桌面版。'
+        elif from_public_page and not (package and signature):
+            message = f'GitHub 发布动态显示桌面版 {version}，暂时无法读取更新附件，请稍后重试。'
         elif not (package and signature):
             message = f'GitHub 最新发布为 {version}，该发布尚无可验证的完整 Windows 更新包。'
         elif not newer:
@@ -253,25 +334,26 @@ class DesktopUpdater:
             'releaseUrl': f'{RELEASES}/tag/{tag}',
             'message': message,
         }
+        if setup:
+            self.latest['setupUrl'] = setup.url
         return self.latest
 
     def unavailable(self, message):
         self.candidate = None
-        self.latest = {'available': False, 'version': None, 'latestVersion': None, 'currentVersion': self.version,
-                       'notes': '', 'releaseUrl': RELEASES, 'message': message}
+        known = self.last_release
+        version = known['version'] if known else None
+        self.latest = {'available': False, 'version': version, 'latestVersion': version, 'currentVersion': self.version,
+                       'notes': known['notes'] if known else '', 'releaseUrl': f'{RELEASES}/tag/{TAG_PREFIX}{version}' if known else RELEASES,
+                       'message': message, 'cached': bool(known), 'confirmed': False}
         return self.latest
 
-    def wait_for_release_check(self):
-        if time.monotonic() < self.retry_check_after:
-            return self.latest
-        return None
+    def api_check_deferred(self):
+        return time.monotonic() < self.retry_api_after
 
-    def release_check_limited(self, seconds, feed_version=None):
-        self.retry_check_after = time.monotonic() + seconds
-        message = 'GitHub API 暂时限流。当前版本可以继续使用，可打开 GitHub 发布页确认正式版。'
-        if feed_version:
-            message = f'GitHub 发布动态中可见桌面版 {feed_version}。' + message
-        return self.unavailable(message)
+    def defer_api_check(self, seconds):
+        self.retry_api_after = time.monotonic() + seconds
+        self.retry_api_at = int(time.time() + seconds + 0.999)
+        self.save_check_cache()
 
     def result(self):
         try:
