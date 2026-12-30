@@ -197,7 +197,7 @@
       row.dataset.planId = item.id;
       row.dataset.quadrant = item.quadrant;
       row.dataset.done = String(item.done);
-      const task = el('label', null, 'plan-task');
+      const task = el('div', null, 'plan-task');
       const check = input('checkbox', 'daily-plan-check-' + item.id);
       check.checked = item.done;
       check.setAttribute('aria-label', (item.done ? '取消完成' : '完成') + '「' + item.title + '」');

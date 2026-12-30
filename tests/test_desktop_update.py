@@ -17,7 +17,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 
 import desktop_update as update
 from desktop import desktop_runtime
-from launcher import State, desktop_release_feed_version, latest_desktop_release
+from launcher import State, desktop_asset_size, desktop_release_feed, latest_desktop_release
 
 
 class Response(io.BytesIO):
@@ -38,6 +38,12 @@ def asset(version, name, data):
 
 
 class DesktopReleaseDiscoveryTests(unittest.TestCase):
+    def setUp(self):
+        # Tests opt in to the new static endpoint explicitly.
+        static = patch('launcher.latest_desktop_manifest', side_effect=ValueError('fixture has no static index'))
+        static.start()
+        self.addCleanup(static.stop)
+
     def test_stable_desktop_tags_are_selected_across_pages_by_version(self):
         legacy_releases = [{'tag_name': 'v9.5.0'}] * 39 + [{'tag_name': 'desktop-v2.4.9'}]
         desktop_releases = [
@@ -53,7 +59,7 @@ class DesktopReleaseDiscoveryTests(unittest.TestCase):
         self.assertEqual([call.args[0].split('?')[-1] for call in request.call_args_list],
                          ['per_page=40&page=1', 'per_page=40&page=2'])
 
-    def test_public_feed_is_a_version_hint_from_the_exact_repository(self):
+    def test_public_feed_selects_the_latest_desktop_tag_from_the_exact_repository(self):
         entries = ''.join(f'<entry><link rel="alternate" href="{url}"/></entry>' for url in (
             f'{update.RELEASES}/tag/v20.0.0', f'{update.RELEASES}/tag/desktop-v2.7.0',
             f'{update.RELEASES}/tag/desktop-v2.10.0', f'{update.RELEASES}/tag/desktop-v8.0.0-rc1',
@@ -61,44 +67,85 @@ class DesktopReleaseDiscoveryTests(unittest.TestCase):
         ))
         feed = f'<feed xmlns="http://www.w3.org/2005/Atom">{entries}</feed>'.encode()
         with patch('launcher.read_remote', return_value=feed) as request:
-            self.assertEqual(desktop_release_feed_version(), '2.10.0')
+            self.assertEqual(desktop_release_feed(), ({'body': ''}, 'desktop-v2.10.0', '2.10.0'))
         request.assert_called_once_with(update.RELEASES + '.atom', 256 * 1024)
 
-    def test_throttled_check_clears_candidate_and_waits_before_using_rest_again(self):
+    def test_throttled_api_offers_install_and_allows_public_retry(self):
         headers = Message()
         headers['Retry-After'] = '90'
         error = HTTPError('https://api.github.com', 403, 'rate limit exceeded', headers, None)
+        version = '2.10.0'
+        tag = update.TAG_PREFIX + version
+        assets = [asset(version, update.EXE_NAME, b'portable'), asset(version, update.SIGNATURE_NAME, b'signature')]
         with TemporaryDirectory() as folder:
-            updater = update.DesktopUpdater(folder, executable=Path(folder) / update.EXE_NAME)
-            updater.candidate = ('2.9.0', object(), object())
+            updater = update.DesktopUpdater(folder, executable=Path(folder) / update.EXE_NAME,
+                                            keys=[object()], version='2.7.0')
             state = State(local_root=folder, updates_enabled=False, desktop_updater=updater)
             with patch('launcher.latest_desktop_release', side_effect=[error, None]) as rest, \
-                 patch('launcher.desktop_release_feed_version', return_value='2.10.0') as feed, \
+                 patch('launcher.desktop_release_feed', side_effect=lambda: ({'body': '绿色小叶子'}, tag, version)) as feed, \
+                 patch('desktop_release_web.web_release_assets', side_effect=[TimeoutError(), assets]), \
                  patch('desktop_update.time.monotonic', return_value=10) as clock:
                 result = state.check_desktop()
-                self.assertEqual(result['releaseUrl'], update.RELEASES)
-                self.assertIn('2.10.0', result['message'])
+                self.assertEqual(result['releaseUrl'], f'{update.RELEASES}/tag/{tag}')
+                self.assertIn('暂时无法读取更新附件', result['message'])
                 self.assertFalse(result['available'])
-                self.assertIsNone(result['latestVersion'])
                 self.assertIsNone(updater.candidate)
                 clock.return_value = 99
-                self.assertEqual(state.check_desktop(), result)
+                result = state.check_desktop()
+                self.assertTrue(result['available'])
+                self.assertEqual(result['latestVersion'], version)
+                self.assertEqual(result['notes'], '绿色小叶子')
+                self.assertEqual(updater.candidate[0], version)
                 rest.assert_called_once_with()
-                feed.assert_called_once_with()
+                self.assertEqual(feed.call_count, 2)
                 clock.return_value = 100
                 self.assertNotEqual(state.check_desktop(), result)
                 self.assertEqual(rest.call_count, 2)
 
-    def test_ordinary_forbidden_response_does_not_trigger_feed(self):
+    def test_public_feed_current_version_requires_no_asset_fetches(self):
+        version = '2.7.1'
+        tag = update.TAG_PREFIX + version
+        with TemporaryDirectory() as folder:
+            updater = update.DesktopUpdater(folder, version=version)
+            state = State(local_root=folder, updates_enabled=False, desktop_updater=updater)
+            with patch('launcher.latest_desktop_release', side_effect=URLError('fixture unreachable')), \
+                 patch('launcher.desktop_release_feed', return_value=({'body': '绿色小叶子'}, tag, version)), \
+                 patch('desktop_release_web.web_release_assets') as fetch_assets:
+                result = state.check_desktop()
+            self.assertFalse(result['available'])
+            self.assertEqual(result['latestVersion'], version)
+            self.assertEqual(result['notes'], '绿色小叶子')
+            self.assertIn('已是最新', result['message'])
+            fetch_assets.assert_not_called()
+
+    def test_public_asset_metadata_checks_host_and_exact_length_without_reading_package(self):
+        def open_fixture(url, _accept):
+            response = Response(b'not read by release discovery', url)
+            response.status = 200
+            response.headers = Message()
+            response.headers['Content-Length'] = '384'
+            response.read = Mock(side_effect=AssertionError('must only read response headers'))
+            return response
+
+        exact_url = f'{update.RELEASES}/download/desktop-v2.7.1/{update.SIGNATURE_NAME}'
+        with patch('launcher.open_remote', side_effect=open_fixture):
+            self.assertEqual(desktop_asset_size(exact_url, 1024), 384)
+            with self.assertRaisesRegex(ValueError, '非官方'):
+                desktop_asset_size('https://unrelated.example/sig', 1024)
+            with self.assertRaisesRegex(ValueError, '准确大小'):
+                desktop_asset_size(exact_url, 100)
+
+    def test_ordinary_forbidden_response_can_try_public_page_without_deferring_rest(self):
         error = HTTPError('https://api.github.com', 403, 'Forbidden', Message(), None)
         with TemporaryDirectory() as folder:
             updater = update.DesktopUpdater(folder)
             state = State(local_root=folder, updates_enabled=False, desktop_updater=updater)
             with patch('launcher.latest_desktop_release', side_effect=error), \
-                 patch('launcher.desktop_release_feed_version') as feed:
+                 patch('launcher.desktop_release_feed', return_value=None) as feed:
                 with self.assertRaisesRegex(ValueError, '拒绝了本次请求'):
                     state.check_desktop()
-            feed.assert_not_called()
+            feed.assert_called_once_with()
+            self.assertFalse(updater.api_check_deferred())
 
     def test_rate_limit_uses_reset_and_safely_handles_an_unavailable_feed(self):
         headers = Message()
@@ -113,12 +160,75 @@ class DesktopReleaseDiscoveryTests(unittest.TestCase):
             with patch('launcher.latest_desktop_release', side_effect=error), \
                  patch('launcher.read_remote', return_value=b'<feed malformed'):
                 result = state.check_desktop()
-        self.assertIn('当前版本可以继续使用', result['message'])
+        self.assertIn('无法确认最新桌面版', result['message'])
+        self.assertIn('离线使用', result['message'])
         self.assertFalse(result['available'])
 
     def test_rate_limit_without_retry_headers_waits_one_minute(self):
         error = HTTPError('https://api.github.com', 429, 'Too Many Requests', None, None)
         self.assertEqual(update.rate_limit_wait(error), 60)
+
+    def test_signed_static_discovery_skips_rest_and_supplies_setup_link(self):
+        version = '2.7.3'
+        tag = update.TAG_PREFIX + version
+        assets = [asset(version, name, b'fixture') for name in (update.EXE_NAME, update.SIGNATURE_NAME, update.SETUP_NAME)]
+        with TemporaryDirectory() as folder:
+            updater = update.DesktopUpdater(folder, executable=Path(folder) / update.EXE_NAME,
+                                            keys=[object()], version='2.7.2')
+            state = State(local_root=folder, updates_enabled=False, desktop_updater=updater)
+            with patch('launcher.latest_desktop_manifest', return_value=({'assets': assets, 'body': '更新说明'}, tag, version)), \
+                 patch('launcher.latest_desktop_release', side_effect=URLError('fixture unavailable')) as rest:
+                result = state.check_desktop()
+            self.assertTrue(result['available'])
+            self.assertEqual(result['source'], 'manifest')
+            self.assertEqual(result['notes'], '更新说明')
+            self.assertTrue(result['setupUrl'].endswith('/' + update.SETUP_NAME))
+            rest.assert_not_called()
+
+    def test_offline_check_keeps_known_version_without_offering_install(self):
+        version = '2.7.3'
+        tag = update.TAG_PREFIX + version
+        with TemporaryDirectory() as folder:
+            program = Path(folder) / update.EXE_NAME
+            updater = update.DesktopUpdater(folder, executable=program, keys=[object()], version='2.7.2')
+            release = {'assets': [asset(version, name, b'fixture') for name in (update.EXE_NAME, update.SIGNATURE_NAME)],
+                       'body': '上次的更新说明'}
+            updater.record_release_check(updater.consider(release, tag, version), source='rest')
+            updater = update.DesktopUpdater(folder, executable=program, keys=[object()], version='2.7.2')
+            state = State(local_root=folder, updates_enabled=False, desktop_updater=updater)
+            with patch('launcher.latest_desktop_release', side_effect=URLError('fixture offline')), \
+                 patch('launcher.desktop_release_feed', side_effect=TimeoutError()):
+                result = state.check_desktop()
+            self.assertTrue(result['cached'])
+            self.assertFalse(result['available'])
+            self.assertFalse(result['confirmed'])
+            self.assertEqual(result['latestVersion'], version)
+            self.assertEqual(result['notes'], '上次的更新说明')
+            self.assertNotIn('已是最新', result['message'])
+            self.assertIsNone(updater.candidate)
+
+    def test_check_intervals_backoff_clicks_and_rate_limit_survive_restart(self):
+        with TemporaryDirectory() as folder, patch('desktop_update.time.time', return_value=100000), \
+                patch('desktop_update.time.monotonic', return_value=300) as monotonic:
+            updater = update.DesktopUpdater(folder)
+            verified = {'latestVersion': '2.7.2', 'notes': '更新'}
+            updater.record_release_check(verified, source='rest')
+            self.assertEqual(updater.next_automatic_check(startup=True), 6 * 3600)
+            self.assertEqual(updater.next_automatic_check(), 12 * 3600)
+            self.assertEqual([updater.retry_automatic_check() for _ in range(7)],
+                             [300, 600, 1200, 2400, 3600, 43200, 300])
+            check = Mock(side_effect=lambda: updater.unavailable('fixture temporary error'))
+            updater.manual_check(check)
+            self.assertEqual(updater.manual_check(check), updater.latest)
+            check.assert_called_once_with()
+            monotonic.return_value += update.MANUAL_CHECK_INTERVAL
+            updater.manual_check(check)
+            self.assertEqual(check.call_count, 2)
+            updater.defer_api_check(90)
+            reopened = update.DesktopUpdater(folder)
+            self.assertTrue(reopened.api_check_deferred())
+            monotonic.return_value += 90
+            self.assertFalse(reopened.api_check_deferred())
 
 
 @unittest.skipUnless(sys.platform == 'win32', 'Windows RSA verification')
@@ -158,6 +268,9 @@ try {
         cls.keys, cls.signature = cls.sign(cls.payload)
 
     def setUp(self):
+        static = patch('launcher.latest_desktop_manifest', side_effect=ValueError('fixture has no static index'))
+        static.start()
+        self.addCleanup(static.stop)
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         root = Path(directory.name).resolve()

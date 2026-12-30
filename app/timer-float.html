@@ -82,12 +82,13 @@
     display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto; gap: 5px;
   }
   #task-count { margin-left: auto; }
-  #task-quick-form { display: grid; gap: 4px; }
+  #task-quick-form { display: grid; gap: 4px; min-width: 0; padding-inline: 2px; }
   #task-input {
     flex: 1; width: 0; min-width: 0; padding: 4px 6px; height: 28px;
     border: 1px solid var(--line); border-radius: 7px; color: var(--ink); background: white; font: inherit;
   }
-  #task-input:focus-visible, #task-scroll input:focus-visible, #task-done-summary:focus-visible {
+  #task-input:focus { outline: 2px solid var(--accent); outline-offset: -2px; }
+  #task-scroll input:focus-visible, #task-done-summary:focus-visible {
     outline: 2px solid var(--accent); outline-offset: 1px;
   }
   #task-add { min-height: 28px; }
@@ -100,18 +101,19 @@
     background: var(--task-tint); border-color: var(--task-color);
   }
   .task-priorities button[aria-pressed="true"] { font-weight: 700; }
-  [data-task-priority="important-urgent"] { --task-color: #a63239; --task-tint: #f9e8e9; }
-  [data-task-priority="neither"] { --task-color: #545d59; --task-tint: #eff1ef; }
-  [data-task-priority="important"] { --task-color: #24684e; --task-tint: #e5f1e9; }
-  [data-task-priority="urgent"] { --task-color: #236699; --task-tint: #e6f0fb; }
+  [data-task-priority="important-urgent"] { --task-color: #87282f; --task-tint: #fae2e3; }
+  [data-task-priority="neither"] { --task-color: #424b50; --task-tint: #e8ebed; }
+  [data-task-priority="important"] { --task-color: #1b5940; --task-tint: #daeee1; }
+  [data-task-priority="urgent"] { --task-color: #164f80; --task-tint: #deebfb; }
   #task-scroll { overflow-y: auto; min-height: 0; scrollbar-width: thin; padding: 2px 3px; }
   .task-row {
     display: flex; align-items: flex-start; gap: 6px; padding: 3px 4px; margin-bottom: 3px;
-    border-left: 3px solid var(--task-color); font-size: 12px; overflow-wrap: anywhere;
+    border-left: 3px solid var(--task-color); border-radius: 5px;
+    color: var(--task-color); background: var(--task-tint); font-size: 12px; overflow-wrap: anywhere;
   }
-  .task-row input { flex: none; margin: 1px 0 0; accent-color: var(--accent); }
+  .task-row input { flex: none; margin: 1px 0 0; accent-color: var(--task-color); }
   .task-row .task-label { min-width: 0; }
-  #task-done .task-label { color: var(--muted); text-decoration: line-through; }
+  #task-done .task-label { text-decoration: line-through; }
   #task-done-summary { cursor: pointer; padding: 2px 0; color: var(--accent); font-size: 12px; }
   #task-empty, #task-status { margin: 2px 0; color: var(--muted); font-size: 12px; }
   #task-status { min-height: 15px; margin: 0; }
@@ -226,6 +228,7 @@
   let moodSaving = false;
   let moodFeedbackTimer;
   let moodAttempt;
+  let moodVisit;
   let lastQuickId;
   let moodEditor;
   let moodEditorBusy = false;
@@ -249,11 +252,13 @@
 
   function showMood(open) {
     if (open && !taskPanel.hidden) return;
+    moodVisit = open ? (moodVisit || {}) : null;
     get('record-mood').setAttribute('aria-expanded', String(open));
     get('float-timer').hidden = open || !taskPanel.hidden;
     get('float-mood').hidden = !open;
     get('supplement-mood').hidden = !lastQuickId || !!moodEditor;
     get('mood-error').textContent = '';
+    renderMoodChoices();
   }
 
   function setExpanded(expanded) {
@@ -405,7 +410,7 @@
   }
 
   function taskRow(item) {
-    const row = document.createElement('label');
+    const row = document.createElement('div');
     row.className = 'task-row';
     row.dataset.taskPriority = item.quadrant;
     const box = document.createElement('input');
@@ -416,16 +421,14 @@
     const title = document.createElement('span');
     title.className = 'task-label';
     title.textContent = item.title;
-    const priority = document.createElement('span');
-    priority.className = 'visually-hidden';
     const option = taskPriorityButtons.find(button => button.dataset.taskPriority === item.quadrant);
-    priority.textContent = option ? '，' + option.getAttribute('aria-label') : '';
+    box.setAttribute('aria-label', option ? `${item.title}，${option.getAttribute('aria-label')}` : item.title);
     box.addEventListener('change', async () => {
       box.checked = item.done;
       await writeTask('complete', {id: item.id, version: item.version, done: !item.done},
         item.done ? '已恢复为未完成。' : '已完成。', item.id);
     });
-    row.append(box, title, priority);
+    row.append(box, title);
     return row;
   }
 
@@ -538,12 +541,16 @@
   });
 
   function reportMoodSaved() {
-    get('mood-saved').textContent = '已记录';
+    const announcement = get('mood-saved');
+    const feedback = get('mood-error');
+    announcement.textContent = '';
+    (get('float-mood').hidden ? announcement : feedback).textContent = '已记录';
     get('record-mood').textContent = '已记录';
     clearTimeout(moodFeedbackTimer);
     moodFeedbackTimer = setTimeout(() => {
       get('record-mood').textContent = '记录心情';
-      get('mood-saved').textContent = '';
+      announcement.textContent = '';
+      if (feedback.textContent === '已记录') feedback.textContent = '';
     }, 2000);
   }
 
@@ -557,6 +564,9 @@
         queueDraft();
         return;
       }
+      const visit = moodVisit;
+      if (!visit || visit.selection === mood) return;
+      const restoreFocus = document.activeElement === button;
       moodSaving = true;
       moodOptions.forEach(option => { option.disabled = true; });
       get('mood-error').textContent = '';
@@ -566,16 +576,20 @@
         if (!saved?.id) throw new Error();
         lastQuickId = saved.id;
         moodAttempt = null;
-        const returnFocus = get('float-mood').contains(document.activeElement);
-        showMood(false);
-        if (returnFocus) get('record-mood').focus({preventScroll: true});
+        if (moodVisit === visit) {
+          visit.selection = mood;
+          renderMoodChoices();
+        }
+        get('supplement-mood').hidden = !moodVisit || !!moodEditor;
         reportMoodSaved();
       } catch {
-        if (get('float-mood').hidden && timer?.expanded) showMood(true);
-        get('mood-error').textContent = '暂时无法保存，请重试。';
+        if (moodVisit === visit) get('mood-error').textContent = '暂时无法保存，请重试。';
       } finally {
         moodSaving = false;
         moodOptions.forEach(option => { option.disabled = false; });
+        if (moodVisit === visit && restoreFocus && document.activeElement === document.body) {
+          button.focus({preventScroll: true});
+        }
       }
     });
   }
@@ -586,8 +600,9 @@
   }
 
   function renderMoodChoices() {
+    const selected = moodEditor ? moodEditor.mood : moodVisit?.selection;
     for (const option of moodOptions) {
-      option.setAttribute('aria-pressed', String(moodEditor?.mood === Number(option.dataset.mood)));
+      option.setAttribute('aria-pressed', String(selected === Number(option.dataset.mood)));
     }
   }
 

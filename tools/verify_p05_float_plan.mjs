@@ -16,6 +16,12 @@ const position = client => client.evaluate(`(() => {
   return {x, y, width, height};
 })()`);
 const taskBox = id => `[data-task-id="${id}"]`;
+const taskRow = id => `.task-row:has(${taskBox(id)})`;
+const floatPalette = client => client.evaluate(`Object.fromEntries([...document.querySelectorAll('#task-active .task-row')]
+  .map(row => {
+    const style = getComputedStyle(row);
+    return [row.dataset.taskPriority, [style.color, style.backgroundColor, style.borderLeftColor]];
+  }))`);
 
 async function fill(client, selector, value) {
   await client.evaluate(`(() => {
@@ -119,6 +125,31 @@ export async function verifyFloatPlan(qa) {
     (await planItems()).find(item => item.title === workbenchTitle));
   await until('float picks up a workbench add through shared revisions', () => visible(client, taskBox(second.id)));
   assert(!(await text(client, '#float-tasks')).includes(privateNote));
+  const beforeRowClick = await floatPlan(client);
+  await client.evaluate(`(() => {
+    const api = window.pywebview.api;
+    const original = api.plan;
+    const mutations = [];
+    const row = document.querySelector(${JSON.stringify(taskRow(first.id))});
+    const {right, top, height} = row.getBoundingClientRect();
+    const emptyPart = document.elementFromPoint(right - 4, top + height / 2);
+    if (emptyPart !== row) throw new Error('The test must click the empty part of the task row');
+    api.plan = (...args) => {
+      if (args[0] === 'complete') mutations.push(args[1]);
+      return original.apply(api, args);
+    };
+    try {
+      row.querySelector('.task-label').click();
+      emptyPart.click();
+      if (mutations.length) throw new Error('Clicking a task without its checkbox triggered a write');
+    } finally {
+      api.plan = original;
+    }
+  })()`);
+  await workbench.click(`[data-plan-id="${second.id}"] .plan-title`);
+  assert.equal((await floatPlan(client)).revision, beforeRowClick.revision);
+  assert((await planItems()).every(item => !item.done));
+  record('Task title and empty row clicks do not complete items in the float or workbench.');
   await client.click(taskBox(first.id));
   await until('float completion reaches the workbench', async () => (await planItems()).find(item => item.id === first.id)?.done);
   await until('freshly completed tasks enter the collapsed group', async () => {
@@ -186,6 +217,21 @@ export async function verifyFloatPlan(qa) {
   for (let index = 0; index < 12; index += 1) {
     await route(workbench, '/api/plan/save', { date: day, title: `合成长列表待办 ${index + 1}`, quadrant: 'neither' });
   }
+  const palette = await until('all four stored quadrants are visible in the float data', async () => {
+    const current = await floatPalette(client);
+    return Object.keys(current).length === 4 && current;
+  });
+  const workbenchPalette = await until('workbench displays all four quadrant badges', async () => {
+    const current = await workbench.evaluate(`Object.fromEntries([...document.querySelectorAll('#daily-plan-pending .plan-priority')]
+      .map(badge => [badge.dataset.quadrant, [getComputedStyle(badge).color, getComputedStyle(badge).backgroundColor]]))`);
+    return Object.keys(current).length === 4 && current;
+  });
+  assert.equal(new Set(Object.values(palette).map(colors => colors[1])).size, 4);
+  for (const [key, [ink, background, stripe]] of Object.entries(palette)) {
+    assert.equal(stripe, ink);
+    assert.deepEqual(workbenchPalette[key], [ink, background]);
+  }
+  const savedPriorities = (await floatPlan(client)).items.map(item => [item.id, item.quadrant]);
   const scroll = await until('long task list scrolls internally', async () => {
     const result = await client.evaluate(`(() => {
       const list = document.querySelector('#task-scroll');
@@ -243,4 +289,20 @@ export async function verifyFloatPlan(qa) {
   await processExited(floating.child);
   record('Long lists scroll inside the unchanged float; returning restores focus, the countdown continues, and the shared diary draft survives switching.',
     { scroll });
+
+  const reopened = await launchFloat();
+  await reopened.client.click('#expand');
+  await until('restored float has task controls', () => visible(reopened.client, '#today-tasks'));
+  await reopened.client.click('#today-tasks');
+  const reopenedPalette = await until('the restarted float renders all four quadrants', async () => {
+    const current = await floatPalette(reopened.client);
+    return Object.keys(current).length === 4 && current;
+  });
+  assert.deepEqual(reopenedPalette, palette);
+  assert.deepEqual((await floatPlan(reopened.client)).items.map(item => [item.id, item.quadrant]), savedPriorities);
+  record('The four row colors match the workbench badges and preserve the same priority assignments after restart.', { palette });
+  await reopened.client.click('#task-back');
+  await until('return restores the timer controls after restart', () => visible(reopened.client, '#exit'));
+  await reopened.client.click('#exit').catch(error => assert.match(error.message, /target closed/));
+  await processExited(reopened.child);
 }

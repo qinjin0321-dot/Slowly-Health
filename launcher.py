@@ -65,14 +65,14 @@ def validate_timer(timer):
         raise ValueError('计时状态格式不正确')
     return {'phase': phase, 'remaining': remaining, 'deadline': deadline}
 
-def open_remote(url, accept):
+def open_remote(url, accept, *, timeout=20):
     context = ssl.create_default_context()
     if certifi is not None:
         context.load_verify_locations(cafile=certifi.where())
     request = urllib.request.Request(url, headers={'User-Agent': 'Slowly-Health-Updater/1', 'Accept': accept})
     return urllib.request.build_opener(
         urllib.request.HTTPSHandler(context=context), GitHubRedirects(),
-    ).open(request, timeout=20)
+    ).open(request, timeout=timeout)
 
 
 class GitHubRedirects(urllib.request.HTTPRedirectHandler):
@@ -129,23 +129,52 @@ def latest_desktop_release():
             break
     return latest
 
-def desktop_release_feed_version():
+def latest_desktop_manifest(keys):
+    from desktop_update_manifest import MANIFEST_URL, MAX_MANIFEST_SIZE, read_desktop_manifest
+
+    with open_remote(MANIFEST_URL, 'application/json', timeout=6) as response:
+        if response.geturl() != MANIFEST_URL or response.status != 200:
+            raise ValueError('桌面更新清单地址不正确。')
+        raw = response.read(MAX_MANIFEST_SIZE + 1)
+    return read_desktop_manifest(raw, keys)
+
+
+def desktop_release_feed():
     from desktop_update import TAG_PREFIX, VERSION_PATTERN, version_parts
+    from desktop_release_web import readable_atom_notes
 
     feed = read_remote(OFFICIAL_RELEASES + '.atom', 256 * 1024).decode('utf-8')
     if '<!DOCTYPE' in feed or '<!ENTITY' in feed:
         raise ValueError('GitHub 发布动态格式不正确。')
     root = ElementTree.fromstring(feed)
     prefix = f'{OFFICIAL_RELEASES}/tag/{TAG_PREFIX}'
-    versions = []
-    for link in root.findall('atom:entry/atom:link', {'atom': 'http://www.w3.org/2005/Atom'}):
-        url = link.get('href', '')
-        if link.get('rel', 'alternate') != 'alternate' or not url.startswith(prefix):
-            continue
-        version = url[len(prefix):]
-        if VERSION_PATTERN.fullmatch(version):
-            versions.append(version)
-    return max(versions, key=version_parts, default=None)
+    namespace = {'atom': 'http://www.w3.org/2005/Atom'}
+    releases = {}
+    for entry in root.findall('atom:entry', namespace):
+        for link in entry.findall('atom:link', namespace):
+            url = link.get('href', '')
+            if link.get('rel', 'alternate') == 'alternate' and url.startswith(prefix):
+                version = url[len(prefix):]
+                if VERSION_PATTERN.fullmatch(version):
+                    releases[version] = entry
+    if not releases:
+        return None
+    version = max(releases, key=version_parts)
+    notes = readable_atom_notes(releases[version].findtext('atom:content', default='', namespaces=namespace))
+    return {'body': notes}, TAG_PREFIX + version, version
+
+
+def desktop_asset_size(url, max_size):
+    from desktop_update import validate_asset_url
+
+    with open_remote(url, 'application/octet-stream') as response:
+        validate_asset_url(response.geturl())
+        lengths = response.headers.get_all('Content-Length', [])
+        if (response.status != 200 or response.headers.get('Content-Encoding') not in (None, 'identity')
+                or len(lengths) != 1 or not re.fullmatch(r'[0-9]{1,9}', lengths[0])
+                or not 0 < int(lengths[0]) <= max_size):
+            raise ValueError('无法读取官方更新附件的准确大小。')
+        return int(lengths[0])
 
 
 def desktop_release_page():
@@ -404,6 +433,8 @@ class State:
         obj={'repo':repo,'auto':bool(payload.get('auto'))}; dump(self.config,obj); self.settings=obj; self.candidate=None; return self.info()
     def check(self):
         if not self.updates_enabled:
+            if self.desktop_updater is not None:
+                return self.desktop_updater.manual_check(self.check_desktop)
             return self.check_desktop()
         repo=self.settings.get('repo','')
         if not repo: return {'available':False,'message':'尚未配置 GitHub 仓库；本地使用不受影响。'}
@@ -416,36 +447,64 @@ class State:
         if a.get('browser_download_url','').lower()!=url.lower() or not re.fullmatch('sha256:[a-fA-F0-9]{64}',digest) or not 0<a.get('size',0)<=LIMIT: raise ValueError('发布附件来源、大小或 SHA-256 信息不完整')
         self.candidate={'version':v,'url':url,'digest':digest.split(':')[1].lower(),'size':a['size'],'notes':str(rel.get('body') or '')[:4000]}
         return {'available':True,'version':v,'notes':self.candidate['notes'],'message':'发现正式版本 '+v}
+    def check_public_desktop_release(self, *, api_error=None):
+        from desktop_release_web import web_release_assets
+        from desktop_update import NETWORK_ERRORS, network_error, version_parts
+
+        try:
+            latest = desktop_release_feed()
+        except NETWORK_ERRORS + (ValueError, ElementTree.ParseError):
+            latest = None
+        updater = self.desktop_updater
+        if latest is None:
+            if api_error is not None:
+                message = network_error(api_error)
+                result = updater.unavailable(message)
+                if updater.last_release:
+                    return result
+                raise ValueError(message) from api_error
+            return updater.unavailable('暂时无法确认最新桌面版。可以继续离线使用，或打开 GitHub 发布页手动下载。')
+
+        release, tag, version = latest
+        if version_parts(version) > version_parts(updater.version):
+            try:
+                release['assets'] = web_release_assets(tag, read_remote, desktop_asset_size)
+            except NETWORK_ERRORS + (ValueError,):
+                result = updater.consider(release, tag, version, from_public_page=True)
+                result['confirmed'] = False
+                return result
+        result = updater.consider(release, tag, version, from_public_page=True)
+        return updater.record_release_check(result, source='public')
+
     def check_desktop(self):
         if self.desktop_updater is not None:
-            from desktop_update import NETWORK_ERRORS, network_error, rate_limit_wait
+            from desktop_update import NETWORK_ERRORS, rate_limit_wait, version_parts
 
-            waiting = self.desktop_updater.wait_for_release_check()
-            if waiting is not None:
-                return waiting
+            updater = self.desktop_updater
+            if updater.keys:
+                try:
+                    manifest = latest_desktop_manifest(updater.keys)
+                except NETWORK_ERRORS + (ValueError,):
+                    manifest = None
+                prior_version = updater.last_release['version'] if updater.last_release else updater.version
+                minimum = max(version_parts(updater.version), version_parts(prior_version))
+                if manifest and version_parts(manifest[2]) >= minimum:
+                    return updater.record_release_check(updater.consider(*manifest), source='manifest')
+            if updater.api_check_deferred():
+                return self.check_public_desktop_release()
             try:
                 latest = latest_desktop_release()
             except NETWORK_ERRORS as error:
                 wait = rate_limit_wait(error)
                 if wait is not None:
-                    try:
-                        feed_version = desktop_release_feed_version()
-                    except NETWORK_ERRORS + (ValueError, ElementTree.ParseError):
-                        feed_version = None
-                    return self.desktop_updater.release_check_limited(wait, feed_version)
-                message = network_error(error)
-                self.desktop_updater.unavailable(message)
-                raise ValueError(message) from error
-            except (UnicodeError, json.JSONDecodeError) as error:
-                message = 'GitHub 返回的桌面发布信息格式不正确。请稍后重试。'
-                self.desktop_updater.unavailable(message)
-                raise ValueError(message) from error
-            except ValueError as error:
-                self.desktop_updater.unavailable(str(error))
-                raise
+                    updater.defer_api_check(wait)
+                    return self.check_public_desktop_release()
+                return self.check_public_desktop_release(api_error=error)
+            except ValueError:
+                return self.check_public_desktop_release()
             if latest is None:
-                return self.desktop_updater.unavailable('GitHub 上暂无桌面版发布，当前版本可继续使用。')
-            return self.desktop_updater.consider(*latest)
+                return updater.unavailable('GitHub 上暂无桌面版发布，当前版本可继续使用。')
+            return updater.record_release_check(updater.consider(*latest), source='rest')
         try:
             release, tag, version = latest_release(OFFICIAL_REPO)
         except HTTPError as error:

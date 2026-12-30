@@ -181,21 +181,36 @@ jobs:
           BUILT_VERSION: ${{ needs.build.outputs.version }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $exe = Join-Path $env:RUNNER_TEMP 'slowly-desktop-release/SlowlyHealth.exe'
-          $setup = Join-Path $env:RUNNER_TEMP 'slowly-desktop-release/SlowlyHealth-Setup.exe'
+          $dir = Join-Path $env:RUNNER_TEMP 'slowly-desktop-release'
+          $exe = Join-Path $dir 'SlowlyHealth.exe'
+          $setup = Join-Path $dir 'SlowlyHealth-Setup.exe'
           # The detached signature belongs to the portable app. Setup is checked by asset SHA-256.
           $files = @($exe, "$exe.sig", $setup)
-          gh release create $env:DESKTOP_TAG @files --repo $env:GITHUB_REPOSITORY `
-            --draft --verify-tag --target $env:GITHUB_SHA --latest=false `
-            --title "慢一点 Windows 桌面版 $env:BUILT_VERSION" --notes-file $env:DESKTOP_NOTES_FILE
-          if ($LASTEXITCODE -ne 0) { throw 'Could not create the desktop release draft.' }
-          $releaseJson = gh release view $env:DESKTOP_TAG --repo $env:GITHUB_REPOSITORY --json databaseId,isDraft,tagName
-          if ($LASTEXITCODE -ne 0) { throw 'Could not read the desktop release draft.' }
-          $draft = $releaseJson | ConvertFrom-Json
-          if ($draft.isDraft -ne $true -or $draft.tagName -cne $env:DESKTOP_TAG -or $draft.databaseId -le 0) {
-              throw 'The expected desktop release draft was not found.'
+          $releaseJson = gh release view $env:DESKTOP_TAG --repo $env:GITHUB_REPOSITORY --json databaseId,isDraft,isPrerelease,tagName 2>$null
+          if ($LASTEXITCODE -ne 0) {
+              gh release create $env:DESKTOP_TAG @files --repo $env:GITHUB_REPOSITORY `
+                --draft --verify-tag --target $env:GITHUB_SHA --latest=false `
+                --title "慢一点 Windows 桌面版 $env:BUILT_VERSION" --notes-file $env:DESKTOP_NOTES_FILE
+              if ($LASTEXITCODE -ne 0) { throw 'Could not create the desktop release draft.' }
+              $releaseJson = gh release view $env:DESKTOP_TAG --repo $env:GITHUB_REPOSITORY --json databaseId,isDraft,isPrerelease,tagName
           }
-          $releaseEndpoint = "repos/$env:GITHUB_REPOSITORY/releases/$($draft.databaseId)"
+          if ($LASTEXITCODE -ne 0) { throw 'Could not read the desktop release draft.' }
+          $release = $releaseJson | ConvertFrom-Json
+          if ($release.isDraft -isnot [bool] -or $release.isPrerelease -isnot [bool] -or $release.isPrerelease -or
+              $release.tagName -cne $env:DESKTOP_TAG -or $release.databaseId -le 0) {
+              throw 'The expected desktop release was not found.'
+          }
+          if ($release.isDraft -eq $false) {
+              # Index recovery uses the exact original release, even if a rebuild has different bytes.
+              $original = Join-Path $env:RUNNER_TEMP ('slowly-desktop-published-' + [guid]::NewGuid().ToString('N'))
+              [void][IO.Directory]::CreateDirectory($original)
+              gh release download $env:DESKTOP_TAG --repo $env:GITHUB_REPOSITORY --dir $original `
+                --pattern 'SlowlyHealth.exe' --pattern 'SlowlyHealth.exe.sig' --pattern 'SlowlyHealth-Setup.exe'
+              if ($LASTEXITCODE -ne 0) { throw 'Could not recover the original public release attachments.' }
+              "DESKTOP_INDEX_ARTIFACT_DIR=$original" >> $env:GITHUB_ENV
+              return
+          }
+          $releaseEndpoint = "repos/$env:GITHUB_REPOSITORY/releases/$($release.databaseId)"
           $assetsJson = gh api "$releaseEndpoint/assets?per_page=100"
           if ($LASTEXITCODE -ne 0) { throw 'Could not read the uploaded desktop assets.' }
           $assets = @($assetsJson | ConvertFrom-Json)
@@ -212,7 +227,18 @@ jobs:
           $publishedJson = gh api --method PATCH $releaseEndpoint -F draft=false -f make_latest=false
           if ($LASTEXITCODE -ne 0) { throw 'GitHub could not publish the verified desktop draft.' }
           $published = $publishedJson | ConvertFrom-Json
-          if ($published.draft -ne $false -or $published.tag_name -cne $env:DESKTOP_TAG -or $published.id -ne $draft.databaseId) {
+          if ($published.draft -isnot [bool] -or $published.draft -or
+              $published.tag_name -cne $env:DESKTOP_TAG -or $published.id -ne $release.databaseId) {
               throw 'GitHub did not confirm the expected published desktop release.'
           }
+          "DESKTOP_INDEX_ARTIFACT_DIR=$dir" >> $env:GITHUB_ENV
           Write-Output $published.html_url
+      - name: Sign and publish the desktop update index
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DESKTOP_SIGNING_KEY_PEM: ${{ secrets.DESKTOP_SIGNING_KEY_PEM }}
+          DESKTOP_TAG: ${{ inputs.desktop_tag }}
+        run: |
+          & ./tools/Publish-DesktopUpdateIndex.ps1 -Workflow -Tag $env:DESKTOP_TAG `
+            -ArtifactDirectory $env:DESKTOP_INDEX_ARTIFACT_DIR

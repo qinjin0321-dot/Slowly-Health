@@ -59,13 +59,25 @@ export async function verifyRichDiary(qa) {
   assert(activeTimer.running);
   await showMood(current);
   await current.client.click('[data-mood="4"]');
-  await checkFloatMoodCount(current, 1);
+  await until('quick mood is saved and stays visibly selected on the same panel', () => current.client.evaluate(`
+    !document.querySelector('#float-mood').hidden &&
+    document.querySelector('[data-mood="4"]').getAttribute('aria-pressed') === 'true' &&
+    !document.querySelector('#supplement-mood').hidden &&
+    document.querySelector('#mood-error').textContent === '已记录'
+  `));
+  await screenshot(current.client, '08-选择心情后留在原页.png');
+  await until('feedback clears without closing the panel or losing the selection', () => current.client.evaluate(`
+    !document.querySelector('#float-mood').hidden &&
+    document.querySelector('[data-mood="4"]').getAttribute('aria-pressed') === 'true' &&
+    document.querySelector('#mood-error').textContent === ''
+  `));
+  await current.client.click('[data-mood="4"]');
   const quick = (await journal(client)).entries[0];
   assert.equal(quick.mood, 4);
+  assert.equal((await floatSnapshot(current)).moodCount, 1);
   const day = quick.recordedAt.slice(0, 10);
   assert.equal((await state(client)).data.days[day].values['p03-drink'], 1);
 
-  await showMood(current);
   const compactHeight = await current.client.evaluate('innerHeight');
   await current.client.click('#supplement-mood');
   await until('supplement leaves the mood controls visible with the chosen mood', () => current.client.evaluate(`
@@ -95,7 +107,7 @@ export async function verifyRichDiary(qa) {
   const timer = await floatSnapshot(current);
   assert(timer.running && timer.remaining < activeTimer.remaining);
   assert.equal((await state(client)).data.days[day].values['p03-drink'], 1);
-  record('Quick recording and inline supplement share one ID, leave the habit credit at one, and keep the countdown running.');
+  record('Quick saving stays on the mood panel with a selected emoji, repeated selection does not add a duplicate, and supplementing preserves the ID and running countdown.');
 
   await showMood(current);
   await current.client.click('#write-mood');
